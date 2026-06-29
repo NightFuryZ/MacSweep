@@ -1,7 +1,7 @@
 import Foundation
 import MacSweepCore
 
-public actor LocalFileSystem: FileSystemGateway {
+public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
     private let manager = FileManager.default
     private let pathSafetyValidator: PathSafetyValidator
     private let keys: Set<URLResourceKey> = [
@@ -102,7 +102,7 @@ public actor LocalFileSystem: FileSystemGateway {
         expectedFingerprint: FileFingerprint,
         allowedRoot: URL
     ) throws {
-        try revalidateMutation(
+        _ = try validatedMetadata(
             at: url,
             expectedFingerprint: expectedFingerprint,
             allowedRoot: allowedRoot
@@ -115,7 +115,7 @@ public actor LocalFileSystem: FileSystemGateway {
         expectedFingerprint: FileFingerprint,
         allowedRoot: URL
     ) throws -> URL? {
-        try revalidateMutation(
+        _ = try validatedMetadata(
             at: url,
             expectedFingerprint: expectedFingerprint,
             allowedRoot: allowedRoot
@@ -125,11 +125,23 @@ public actor LocalFileSystem: FileSystemGateway {
         return resultingURL as URL?
     }
 
-    private func revalidateMutation(
+    public func validateCurrentFingerprint(
+        _ fingerprint: FileFingerprint,
+        at url: URL,
+        allowedRoot: URL
+    ) throws -> Int64 {
+        try validatedMetadata(
+            at: url,
+            expectedFingerprint: fingerprint,
+            allowedRoot: allowedRoot
+        ).allocatedBytes
+    }
+
+    private func validatedMetadata(
         at url: URL,
         expectedFingerprint: FileFingerprint,
         allowedRoot: URL
-    ) throws {
+    ) throws -> FileMetadata {
         let currentMetadata = try metadata(at: url)
 
         do {
@@ -148,6 +160,8 @@ public actor LocalFileSystem: FileSystemGateway {
                 actual: currentMetadata.fingerprint
             )
         }
+
+        return currentMetadata
     }
 }
 
