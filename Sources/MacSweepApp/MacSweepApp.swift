@@ -8,7 +8,7 @@ import MacSweepPlatform
 @main
 struct MacSweepApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var store = AppStore(environment: .empty())
+    @StateObject private var store = AppStore(environment: .live())
     @StateObject private var settingsModel = SettingsModel(
         systemSettings: LocalSystemSettings(),
         launchAtLogin: LocalLaunchAtLogin()
