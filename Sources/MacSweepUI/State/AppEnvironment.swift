@@ -27,7 +27,23 @@ public struct AppEnvironment: Sendable {
 
     public static func empty() -> AppEnvironment {
         AppEnvironment(
-            scanEvents: { AsyncStream { $0.finish() } },
+            scanEvents: {
+                AsyncStream { continuation in
+                    continuation.yield(
+                        .finished(
+                            ScanSnapshot(
+                                id: UUID(),
+                                startedAt: Date(),
+                                completedAt: Date(),
+                                candidates: [],
+                                completedScannerIDs: [],
+                                failures: []
+                            )
+                        )
+                    )
+                    continuation.finish()
+                }
+            },
             makePlan: { _, _, _ in throw CleanupPlanningError.candidateMissing(UUID()) },
             execute: { plan in
                 CleanupReport(

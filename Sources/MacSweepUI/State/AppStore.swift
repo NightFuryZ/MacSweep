@@ -15,6 +15,7 @@ public final class AppStore: ObservableObject {
     @Published public private(set) var cleanupReport: CleanupReport?
     @Published public private(set) var freeDiskBytes: Int64 = 0
     @Published public private(set) var receipts: [CleanupReceipt] = []
+    @Published public private(set) var errorMessage: String?
 
     private let environment: AppEnvironment
     private var operationTask: Task<Void, Never>?
@@ -60,6 +61,81 @@ public final class AppStore: ObservableObject {
         operationTask = nil
         if phase == .scanning {
             phase = snapshot == nil ? .idle : .results
+        }
+    }
+
+    public var candidates: [CleanupCandidate] {
+        snapshot?.candidates ?? []
+    }
+
+    public var selectedCandidates: [CleanupCandidate] {
+        candidates.filter { selectedCandidateIDs.contains($0.id) }
+    }
+
+    public var reclaimableText: String {
+        ByteCountFormatter.string(candidates.reduce(Int64(0)) { $0 + $1.allocatedBytes })
+    }
+
+    public var freeSpaceText: String {
+        "\(ByteCountFormatter.string(freeDiskBytes)) free"
+    }
+
+    public var safeTotalText: String {
+        ByteCountFormatter.string(
+            candidates.filter { $0.risk == .safe }.reduce(Int64(0)) { $0 + $1.allocatedBytes }
+        )
+    }
+
+    public var reviewTotalText: String {
+        ByteCountFormatter.string(
+            candidates.filter { $0.risk != .safe }.reduce(Int64(0)) { $0 + $1.allocatedBytes }
+        )
+    }
+
+    public func selectAllSafe() {
+        selectedCandidateIDs = Set(
+            candidates
+                .filter { $0.risk == .safe && $0.proposedAction != .reportOnly }
+                .map(\.id)
+        )
+    }
+
+    public func loadHistory() async {
+        receipts = await environment.loadReceipts()
+    }
+
+    public func beginConfirmation() {
+        guard selectedCandidateIDs.isEmpty == false else { return }
+        phase = .confirming
+    }
+
+    public func confirmCleanup(riskAcknowledged: Bool) async {
+        guard let snapshot else { return }
+        do {
+            let plan = try environment.makePlan(snapshot, selectedCandidateIDs, riskAcknowledged)
+            phase = .cleaning
+            let report = await environment.execute(plan)
+            try await environment.writeReceipt(snapshot, report)
+            receipts = await environment.loadReceipts()
+            cleanupReport = report
+            freeDiskBytes = await environment.freeDiskBytes()
+            phase = .completed
+            errorMessage = nil
+        } catch {
+            errorMessage = String(describing: error)
+            phase = .results
+        }
+    }
+
+    public func cancelConfirmation() {
+        if phase == .confirming {
+            phase = .results
+        }
+    }
+
+    public func dismissCompletion() {
+        if phase == .completed {
+            phase = .results
         }
     }
 }
