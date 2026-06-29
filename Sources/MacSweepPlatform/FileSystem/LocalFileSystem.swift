@@ -1,7 +1,9 @@
 import Foundation
+import MacSweepCore
 
 public actor LocalFileSystem: FileSystemGateway {
     private let manager = FileManager.default
+    private let pathSafetyValidator: PathSafetyValidator
     private let keys: Set<URLResourceKey> = [
         .isRegularFileKey,
         .isDirectoryKey,
@@ -12,7 +14,9 @@ public actor LocalFileSystem: FileSystemGateway {
         .fileResourceIdentifierKey
     ]
 
-    public init() {}
+    public init(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        pathSafetyValidator = PathSafetyValidator(homeDirectory: homeDirectory)
+    }
 
     public func metadata(at url: URL) throws -> FileMetadata {
         let canonicalURL = url.standardizedFileURL
@@ -44,19 +48,23 @@ public actor LocalFileSystem: FileSystemGateway {
             at: url,
             includingPropertiesForKeys: Array(keys),
             options: []
-        )
+        ).sorted { $0.standardizedFileURL.path < $1.standardizedFileURL.path }
     }
 
     public func recursiveSize(of url: URL) throws -> (logical: Int64, allocated: Int64) {
-        guard try metadata(at: url).type != .symbolicLink else {
+        let rootMetadata = try metadata(at: url)
+        guard rootMetadata.type != .symbolicLink else {
             return (0, 0)
+        }
+        guard rootMetadata.type == .directory else {
+            return (rootMetadata.logicalBytes, rootMetadata.allocatedBytes)
         }
 
         var enumerationError: Error?
         guard let enumerator = manager.enumerator(
             at: url,
             includingPropertiesForKeys: Array(keys),
-            options: [.skipsPackageDescendants],
+            options: [],
             errorHandler: { _, error in
                 enumerationError = error
                 return false
@@ -89,13 +97,67 @@ public actor LocalFileSystem: FileSystemGateway {
         return (logicalBytes, allocatedBytes)
     }
 
-    public func removeItem(at url: URL) throws {
+    public func removeItem(
+        at url: URL,
+        expectedFingerprint: FileFingerprint,
+        allowedRoot: URL
+    ) throws {
+        try revalidateMutation(
+            at: url,
+            expectedFingerprint: expectedFingerprint,
+            allowedRoot: allowedRoot
+        )
         try manager.removeItem(at: url)
     }
 
-    public func trashItem(at url: URL) throws -> URL? {
+    public func trashItem(
+        at url: URL,
+        expectedFingerprint: FileFingerprint,
+        allowedRoot: URL
+    ) throws -> URL? {
+        try revalidateMutation(
+            at: url,
+            expectedFingerprint: expectedFingerprint,
+            allowedRoot: allowedRoot
+        )
         var resultingURL: NSURL?
         try manager.trashItem(at: url, resultingItemURL: &resultingURL)
         return resultingURL as URL?
+    }
+
+    private func revalidateMutation(
+        at url: URL,
+        expectedFingerprint: FileFingerprint,
+        allowedRoot: URL
+    ) throws {
+        let currentMetadata = try metadata(at: url)
+
+        do {
+            try pathSafetyValidator.validate(
+                path: url,
+                allowedRoot: allowedRoot,
+                metadata: currentMetadata.type.validatedEntryType
+            )
+        } catch let error as PathSafetyError {
+            throw FileSystemMutationError.unsafePath(error)
+        }
+
+        guard currentMetadata.fingerprint == expectedFingerprint else {
+            throw FileSystemMutationError.staleFingerprint(
+                expected: expectedFingerprint,
+                actual: currentMetadata.fingerprint
+            )
+        }
+    }
+}
+
+private extension FileEntryType {
+    var validatedEntryType: ValidatedEntryType {
+        switch self {
+        case .regularFile: .regularFile
+        case .directory: .directory
+        case .symbolicLink: .symbolicLink
+        case .other: .other
+        }
     }
 }

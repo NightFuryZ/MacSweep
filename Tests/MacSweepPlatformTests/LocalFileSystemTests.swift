@@ -41,6 +41,33 @@ import Testing
     #expect(size.logical == 0)
 }
 
+@Test func recursiveSizeIncludesRegularFileRoot() async throws {
+    let fixture = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try Data(repeating: 1, count: 32).write(to: fixture)
+    defer { try? FileManager.default.removeItem(at: fixture) }
+
+    let fileSystem = LocalFileSystem()
+    let metadata = try await fileSystem.metadata(at: fixture)
+    let size = try await fileSystem.recursiveSize(of: fixture)
+
+    #expect(size.logical == metadata.logicalBytes)
+    #expect(size.allocated == metadata.allocatedBytes)
+}
+
+@Test func recursiveSizeTraversesPackageDirectory() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let package = root.appending(path: "Fixture.app")
+    let contents = package.appending(path: "Contents")
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+    try Data(repeating: 1, count: 4_096).write(to: contents.appending(path: "payload"))
+
+    let size = try await LocalFileSystem().recursiveSize(of: root)
+
+    #expect(size.logical >= 4_096)
+}
+
 @Test func recursiveSizeRejectsMissingRoot() async {
     let missingRoot = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
 
@@ -78,12 +105,132 @@ import Testing
     #expect(children.map(\.lastPathComponent) == ["payload"])
 }
 
-@Test func removeItemDeletesTemporaryFixture() async throws {
-    let fixture = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    try Data(repeating: 1, count: 1).write(to: fixture)
-    defer { try? FileManager.default.removeItem(at: fixture) }
+@Test func childrenAreSortedByStandardizedPath() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
 
-    try await LocalFileSystem().removeItem(at: fixture)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try Data([1]).write(to: root.appending(path: "z-last"))
+    try Data([1]).write(to: root.appending(path: "a-first"))
+
+    let children = try await LocalFileSystem().children(of: root)
+
+    #expect(children.map(\.lastPathComponent) == ["a-first", "z-last"])
+}
+
+@Test func guardedRemoveItemDeletesUnchangedInRootFixture() async throws {
+    let allowedRoot = try makeCanonicalTemporaryDirectory()
+    let fixture = allowedRoot.appending(path: "payload")
+    defer { try? FileManager.default.removeItem(at: allowedRoot) }
+
+    try Data(repeating: 1, count: 1).write(to: fixture)
+    let fileSystem = LocalFileSystem()
+    let fingerprint = try await fileSystem.metadata(at: fixture).fingerprint
+
+    try await fileSystem.removeItem(
+        at: fixture,
+        expectedFingerprint: fingerprint,
+        allowedRoot: allowedRoot
+    )
 
     #expect(FileManager.default.fileExists(atPath: fixture.path) == false)
+}
+
+@Test func guardedRemoveRejectsStaleFingerprintWithoutDeleting() async throws {
+    let allowedRoot = try makeCanonicalTemporaryDirectory()
+    let fixture = allowedRoot.appending(path: "payload")
+    defer { try? FileManager.default.removeItem(at: allowedRoot) }
+
+    try Data(repeating: 1, count: 1).write(to: fixture)
+    try FileManager.default.setAttributes(
+        [.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+        ofItemAtPath: fixture.path
+    )
+    let fileSystem = LocalFileSystem()
+    let fingerprint = try await fileSystem.metadata(at: fixture).fingerprint
+    try FileManager.default.setAttributes(
+        [.modificationDate: Date(timeIntervalSince1970: 1_700_000_100)],
+        ofItemAtPath: fixture.path
+    )
+    let currentFingerprint = try await fileSystem.metadata(at: fixture).fingerprint
+
+    await #expect(throws: FileSystemMutationError.staleFingerprint(
+        expected: fingerprint,
+        actual: currentFingerprint
+    )) {
+        try await fileSystem.removeItem(
+            at: fixture,
+            expectedFingerprint: fingerprint,
+            allowedRoot: allowedRoot
+        )
+    }
+    #expect(FileManager.default.fileExists(atPath: fixture.path))
+}
+
+@Test func guardedRemoveRejectsSymlinkEscapeWithoutDeletingTarget() async throws {
+    let fixtureRoot = try makeCanonicalTemporaryDirectory()
+    let allowedRoot = fixtureRoot.appending(path: "allowed")
+    let outsideRoot = fixtureRoot.appending(path: "outside")
+    let escapedURL = allowedRoot.appending(path: "escape/payload")
+    let target = outsideRoot.appending(path: "payload")
+    defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+
+    try FileManager.default.createDirectory(at: allowedRoot, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: outsideRoot, withIntermediateDirectories: true)
+    try Data([1]).write(to: target)
+    try FileManager.default.createSymbolicLink(
+        at: allowedRoot.appending(path: "escape"),
+        withDestinationURL: outsideRoot
+    )
+    let fileSystem = LocalFileSystem()
+    let fingerprint = try await fileSystem.metadata(at: escapedURL).fingerprint
+
+    await #expect(throws: FileSystemMutationError.unsafePath(
+        .outsideAllowedRoot(escapedURL.standardizedFileURL.path)
+    )) {
+        try await fileSystem.removeItem(
+            at: escapedURL,
+            expectedFingerprint: fingerprint,
+            allowedRoot: allowedRoot
+        )
+    }
+    #expect(FileManager.default.fileExists(atPath: target.path))
+}
+
+@Test func guardedTrashRejectsSymlinkEscapeWithoutMovingTarget() async throws {
+    let fixtureRoot = try makeCanonicalTemporaryDirectory()
+    let allowedRoot = fixtureRoot.appending(path: "allowed")
+    let outsideRoot = fixtureRoot.appending(path: "outside")
+    let escapedURL = allowedRoot.appending(path: "escape/payload")
+    let target = outsideRoot.appending(path: "payload")
+    defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+
+    try FileManager.default.createDirectory(at: allowedRoot, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: outsideRoot, withIntermediateDirectories: true)
+    try Data([1]).write(to: target)
+    try FileManager.default.createSymbolicLink(
+        at: allowedRoot.appending(path: "escape"),
+        withDestinationURL: outsideRoot
+    )
+    let fileSystem = LocalFileSystem()
+    let fingerprint = try await fileSystem.metadata(at: escapedURL).fingerprint
+
+    await #expect(throws: FileSystemMutationError.unsafePath(
+        .outsideAllowedRoot(escapedURL.standardizedFileURL.path)
+    )) {
+        _ = try await fileSystem.trashItem(
+            at: escapedURL,
+            expectedFingerprint: fingerprint,
+            allowedRoot: allowedRoot
+        )
+    }
+    #expect(FileManager.default.fileExists(atPath: target.path))
+}
+
+private func makeCanonicalTemporaryDirectory() throws -> URL {
+    let url = FileManager.default.temporaryDirectory
+        .resolvingSymlinksInPath()
+        .appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
 }

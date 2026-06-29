@@ -52,6 +52,50 @@ import Testing
     }
 }
 
+@Test func rejectsIntermediateSymlinkEscape() throws {
+    let fixtureRoot = try makeCanonicalTemporaryDirectory()
+    let allowedRoot = fixtureRoot.appending(path: "allowed")
+    let outsideRoot = fixtureRoot.appending(path: "outside")
+    let candidate = allowedRoot.appending(path: "escape/payload")
+    defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+
+    try FileManager.default.createDirectory(at: allowedRoot, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: outsideRoot, withIntermediateDirectories: true)
+    try Data([1]).write(to: outsideRoot.appending(path: "payload"))
+    try FileManager.default.createSymbolicLink(
+        at: allowedRoot.appending(path: "escape"),
+        withDestinationURL: outsideRoot
+    )
+
+    let validator = PathSafetyValidator(homeDirectory: fixtureRoot.appending(path: "home"))
+
+    #expect(throws: PathSafetyError.self) {
+        try validator.validate(path: candidate, allowedRoot: allowedRoot, metadata: .regularFile)
+    }
+    #expect(FileManager.default.fileExists(atPath: outsideRoot.appending(path: "payload").path))
+}
+
+@Test func rejectsSymlinkedAllowedRoot() throws {
+    let fixtureRoot = try makeCanonicalTemporaryDirectory()
+    let realRoot = fixtureRoot.appending(path: "real")
+    let allowedRoot = fixtureRoot.appending(path: "allowed")
+    defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+
+    try FileManager.default.createDirectory(at: realRoot, withIntermediateDirectories: true)
+    try Data([1]).write(to: realRoot.appending(path: "payload"))
+    try FileManager.default.createSymbolicLink(at: allowedRoot, withDestinationURL: realRoot)
+
+    let validator = PathSafetyValidator(homeDirectory: fixtureRoot.appending(path: "home"))
+
+    #expect(throws: PathSafetyError.self) {
+        try validator.validate(
+            path: allowedRoot.appending(path: "payload"),
+            allowedRoot: allowedRoot,
+            metadata: .regularFile
+        )
+    }
+}
+
 @Test func deduplicatesNestedOperations() {
     let urls = [
         URL(fileURLWithPath: "/tmp/root/a"),
@@ -77,4 +121,12 @@ import Testing
         "/tmp/root/a",
         "/tmp/root/a2"
     ])
+}
+
+private func makeCanonicalTemporaryDirectory() throws -> URL {
+    let url = FileManager.default.temporaryDirectory
+        .resolvingSymlinksInPath()
+        .appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
 }
