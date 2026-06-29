@@ -36,12 +36,19 @@ public struct MenuBarPopoverView: View {
                 .font(.subheadline)
 
                 Button {
-                    store.startScan()
+                    if store.phase == .scanning {
+                        store.cancelCurrentOperation()
+                    } else {
+                        store.startScan()
+                    }
                 } label: {
-                    Label(store.phase == .scanning ? "Scanning..." : "Scan Again", systemImage: "arrow.clockwise")
+                    Label(
+                        store.phase == .scanning ? "Cancel Scan" : "Scan Again",
+                        systemImage: "arrow.clockwise"
+                    )
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(store.phase == .scanning || store.phase == .cleaning)
+                .disabled(store.phase == .cleaning)
             }
             .padding(18)
 
@@ -66,7 +73,7 @@ public struct MenuBarPopoverView: View {
         .frame(width: 320)
         .task {
             if store.phase == .idle {
-                await store.scan()
+                store.startScan()
             }
         }
     }

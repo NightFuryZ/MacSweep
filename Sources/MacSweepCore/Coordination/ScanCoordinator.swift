@@ -24,7 +24,7 @@ public struct ScanCoordinator: Sendable {
 
     public func events(context: ScanContext) -> AsyncStream<ScanEvent> {
         AsyncStream { continuation in
-            let task = Task {
+            let task = Task(priority: .utility) {
                 let startedAt = Date()
                 continuation.yield(.started(totalScanners: scanners.count))
 
@@ -33,6 +33,10 @@ public struct ScanCoordinator: Sendable {
                 let concurrency = max(maxConcurrent, 1)
 
                 for batchStart in stride(from: 0, to: scanners.count, by: concurrency) {
+                    if Task.isCancelled {
+                        break
+                    }
+
                     let batchEnd = min(batchStart + concurrency, scanners.count)
                     let batch = Array(scanners[batchStart..<batchEnd])
 
@@ -55,6 +59,10 @@ public struct ScanCoordinator: Sendable {
 
                     results.append(contentsOf: batchResults)
                     for result in batchResults {
+                        if Task.isCancelled {
+                            break
+                        }
+
                         completed += 1
                         continuation.yield(
                             .scannerCompleted(
@@ -64,6 +72,11 @@ public struct ScanCoordinator: Sendable {
                             )
                         )
                     }
+                }
+
+                if Task.isCancelled {
+                    continuation.finish()
+                    return
                 }
 
                 let snapshot = ScanSnapshot(

@@ -60,6 +60,7 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
     public let allocatedBytes: Int64
     public let evidence: [DiscoveryEvidence]
     public let bundleIdentifier: String?
+    public let runtimeBundleIdentifier: String?
     public let risk: RiskLevel
     public let proposedAction: CleanupAction
     public let isSelectedByDefault: Bool
@@ -77,6 +78,7 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
         allocatedBytes: Int64,
         evidence: [DiscoveryEvidence],
         bundleIdentifier: String?,
+        runtimeBundleIdentifier: String? = nil,
         risk: RiskLevel,
         proposedAction: CleanupAction,
         isSelectedByDefault: Bool,
@@ -102,6 +104,7 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
         self.allocatedBytes = allocatedBytes
         self.evidence = evidence
         self.bundleIdentifier = bundleIdentifier
+        self.runtimeBundleIdentifier = runtimeBundleIdentifier
         self.risk = risk
         self.proposedAction = proposedAction
         self.isSelectedByDefault = isSelectedByDefault
@@ -138,6 +141,7 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
         allocatedBytes = try container.decode(Int64.self, forKey: .allocatedBytes)
         evidence = try container.decode([DiscoveryEvidence].self, forKey: .evidence)
         bundleIdentifier = try container.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        runtimeBundleIdentifier = try container.decodeIfPresent(String.self, forKey: .runtimeBundleIdentifier)
         risk = try container.decode(RiskLevel.self, forKey: .risk)
         proposedAction = try container.decode(CleanupAction.self, forKey: .proposedAction)
         isSelectedByDefault = try container.decode(Bool.self, forKey: .isSelectedByDefault)
@@ -157,6 +161,7 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
             allocatedBytes: allocatedBytes,
             evidence: evidence,
             bundleIdentifier: bundleIdentifier,
+            runtimeBundleIdentifier: runtimeBundleIdentifier,
             risk: risk,
             proposedAction: proposedAction,
             isSelectedByDefault: status == .available
@@ -164,6 +169,27 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
                 : false,
             fingerprints: fingerprints,
             permissionStatus: status
+        )
+    }
+
+    public func withRuntimeBundleIdentifier(_ runtimeBundleIdentifier: String?) -> CleanupCandidate {
+        CleanupCandidate(
+            id: id,
+            displayName: displayName,
+            category: category,
+            resourceKind: resourceKind,
+            urls: urls,
+            allowedRoots: allowedRoots,
+            logicalBytes: logicalBytes,
+            allocatedBytes: allocatedBytes,
+            evidence: evidence,
+            bundleIdentifier: bundleIdentifier,
+            runtimeBundleIdentifier: runtimeBundleIdentifier,
+            risk: risk,
+            proposedAction: proposedAction,
+            isSelectedByDefault: isSelectedByDefault,
+            fingerprints: fingerprints,
+            permissionStatus: permissionStatus
         )
     }
 

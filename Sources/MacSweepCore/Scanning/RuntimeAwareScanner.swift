@@ -21,11 +21,16 @@ public struct RuntimeAwareScanner: ResourceScanner {
     public func scan(context: ScanContext) async -> ScannerResult {
         let result = await base.scan(context: context)
         let candidates = await result.candidates.asyncMap { candidate in
-            guard let bundleID = blockers[candidate.resourceKind],
-                  await isRunning(bundleID) else {
+            guard let bundleID = blockers[candidate.resourceKind] else {
                 return candidate
             }
-            return candidate.withPermissionStatus(.blocked)
+
+            let protectedCandidate = candidate.withRuntimeBundleIdentifier(bundleID)
+            guard await isRunning(bundleID) else {
+                return protectedCandidate
+            }
+
+            return protectedCandidate.withPermissionStatus(.blocked)
         }
 
         return ScannerResult(

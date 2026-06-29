@@ -4,6 +4,13 @@ import MacSweepCore
 public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
     private let manager = FileManager.default
     private let pathSafetyValidator: PathSafetyValidator
+    private struct SizeCacheKey: Hashable {
+        let path: String
+        let resourceIdentifier: String?
+        let modificationDate: Date?
+    }
+
+    private var sizeCache: [SizeCacheKey: (logical: Int64, allocated: Int64)] = [:]
     private let keys: Set<URLResourceKey> = [
         .isRegularFileKey,
         .isDirectoryKey,
@@ -60,6 +67,15 @@ public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
             return (rootMetadata.logicalBytes, rootMetadata.allocatedBytes)
         }
 
+        let cacheKey = SizeCacheKey(
+            path: rootMetadata.canonicalURL.path,
+            resourceIdentifier: rootMetadata.resourceIdentifier,
+            modificationDate: rootMetadata.modificationDate
+        )
+        if let cached = sizeCache[cacheKey] {
+            return cached
+        }
+
         var enumerationError: Error?
         guard let enumerator = manager.enumerator(
             at: url,
@@ -80,6 +96,10 @@ public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
         var allocatedBytes: Int64 = 0
 
         for case let child as URL in enumerator {
+            if Task.isCancelled {
+                break
+            }
+
             let values = try child.resourceValues(forKeys: keys)
             if values.isSymbolicLink == true {
                 enumerator.skipDescendants()
@@ -94,7 +114,9 @@ public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
             throw enumerationError
         }
 
-        return (logicalBytes, allocatedBytes)
+        let size = (logical: logicalBytes, allocated: allocatedBytes)
+        sizeCache[cacheKey] = size
+        return size
     }
 
     public func removeItem(
@@ -130,11 +152,17 @@ public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
         at url: URL,
         allowedRoot: URL
     ) throws -> Int64 {
-        try validatedMetadata(
+        let currentMetadata = try validatedMetadata(
             at: url,
             expectedFingerprint: fingerprint,
             allowedRoot: allowedRoot
-        ).allocatedBytes
+        )
+
+        if currentMetadata.type == .directory {
+            return try recursiveSize(of: url).allocated
+        }
+
+        return currentMetadata.allocatedBytes
     }
 
     private func validatedMetadata(

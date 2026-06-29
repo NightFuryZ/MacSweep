@@ -8,6 +8,7 @@ public struct CleanupOperation: Identifiable, Codable, Hashable, Sendable {
     public let fingerprint: FileFingerprint
     public let action: CleanupAction
     public let estimatedBytes: Int64
+    public let runtimeBundleIdentifier: String?
 
     public init(
         id: UUID,
@@ -16,7 +17,8 @@ public struct CleanupOperation: Identifiable, Codable, Hashable, Sendable {
         allowedRoot: URL,
         fingerprint: FileFingerprint,
         action: CleanupAction,
-        estimatedBytes: Int64
+        estimatedBytes: Int64,
+        runtimeBundleIdentifier: String? = nil
     ) {
         self.id = id
         self.candidateID = candidateID
@@ -25,6 +27,7 @@ public struct CleanupOperation: Identifiable, Codable, Hashable, Sendable {
         self.fingerprint = fingerprint
         self.action = action
         self.estimatedBytes = estimatedBytes
+        self.runtimeBundleIdentifier = runtimeBundleIdentifier
     }
 }
 

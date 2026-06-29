@@ -56,6 +56,14 @@ public struct CleanerWindowView: View {
                     Label("Scan Again", systemImage: "arrow.clockwise")
                 }
 
+                if store.phase == .scanning {
+                    Button {
+                        store.cancelCurrentOperation()
+                    } label: {
+                        Label("Cancel", systemImage: "xmark.circle")
+                    }
+                }
+
                 Button {
                     store.selectAllSafe()
                 } label: {
@@ -91,7 +99,7 @@ public struct CleanerWindowView: View {
         .frame(minWidth: 860, minHeight: 560)
         .task {
             if store.phase == .idle {
-                await store.scan()
+                store.startScan()
             }
         }
         .sheet(

@@ -98,6 +98,45 @@ import Testing
     #expect(result.failure?.message.contains(missing.path) == false)
 }
 
+@Test func ruleScannerExpandsOldDirectoriesIntoLeafCandidates() async throws {
+    let root = URL(fileURLWithPath: "/fixture/Logs")
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+    let day: TimeInterval = 86_400
+    let reportRoot = root.appending(path: "DiagnosticReports")
+    let fileSystem = ScannerFileSystem.fixture(
+        [
+            reportRoot.path: .directory(bytes: 1_024),
+            reportRoot.appending(path: "old.report").path: .file(bytes: 400),
+            reportRoot.appending(path: "recent.report").path: .file(bytes: 200)
+        ],
+        modificationDates: [
+            reportRoot.path: now.addingTimeInterval(-20 * day),
+            reportRoot.appending(path: "old.report").path: now.addingTimeInterval(-20 * day),
+            reportRoot.appending(path: "recent.report").path: now.addingTimeInterval(-2 * day)
+        ]
+    )
+    let rule = CleanupRule(
+        id: "old-logs",
+        displayName: "Old application logs",
+        root: root,
+        relativePaths: ["DiagnosticReports"],
+        category: .cachesAndLogs,
+        risk: .safe,
+        action: .permanentDelete,
+        minimumAge: 14 * day,
+        explanation: "Diagnostic logs older than fourteen days"
+    )
+
+    let result = await RuleScanner(id: "logs", rules: [rule]).scan(
+        context: ScanContext(fileSystem: fileSystem, now: now)
+    )
+
+    #expect(result.candidates.count == 1)
+    #expect(result.candidates[0].urls == [reportRoot.appending(path: "old.report")])
+    #expect(result.candidates[0].displayName == "old")
+    #expect(result.failure == nil)
+}
+
 @Test func defaultCacheRulesRemainExplicit() {
     let home = URL(fileURLWithPath: "/Users/fixture")
     let downloads = home.appending(path: "Downloads")

@@ -27,10 +27,11 @@ public final class AppStore: ObservableObject {
     public func startScan() {
         guard phase != .cleaning else { return }
         operationTask?.cancel()
-        operationTask = Task { await scan() }
+        operationTask = Task(priority: .utility) { await scan() }
     }
 
     public func scan() async {
+        defer { operationTask = nil }
         phase = .scanning
         freeDiskBytes = await environment.freeDiskBytes()
         receipts = await environment.loadReceipts()
@@ -39,6 +40,10 @@ public final class AppStore: ObservableObject {
         cleanupReport = nil
 
         for await event in environment.scanEvents() {
+            if Task.isCancelled {
+                break
+            }
+
             switch event {
             case .started(let total):
                 progressText = "Scanning 0 of \(total)"
@@ -52,8 +57,6 @@ public final class AppStore: ObservableObject {
                 phase = .results
             }
         }
-
-        operationTask = nil
     }
 
     public func cancelCurrentOperation() {
@@ -115,12 +118,16 @@ public final class AppStore: ObservableObject {
             let plan = try environment.makePlan(snapshot, selectedCandidateIDs, riskAcknowledged)
             phase = .cleaning
             let report = await environment.execute(plan)
-            try await environment.writeReceipt(snapshot, report)
-            receipts = await environment.loadReceipts()
             cleanupReport = report
             freeDiskBytes = await environment.freeDiskBytes()
             phase = .completed
-            errorMessage = nil
+            do {
+                try await environment.writeReceipt(snapshot, report)
+                receipts = await environment.loadReceipts()
+                errorMessage = nil
+            } catch {
+                errorMessage = "Cleanup completed, but the receipt could not be saved: \(error)"
+            }
         } catch {
             errorMessage = String(describing: error)
             phase = .results

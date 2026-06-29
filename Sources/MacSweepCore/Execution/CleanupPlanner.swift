@@ -50,7 +50,8 @@ public struct CleanupPlanner: Sendable {
                     allowedRoot: candidate.allowedRoots[index],
                     fingerprint: candidate.fingerprints[index],
                     action: candidate.proposedAction,
-                    estimatedBytes: candidate.allocatedBytes / Int64(count)
+                    estimatedBytes: candidate.allocatedBytes / Int64(count),
+                    runtimeBundleIdentifier: candidate.runtimeBundleIdentifier
                 )
             }
         }

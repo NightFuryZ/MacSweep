@@ -100,6 +100,7 @@ public struct ApplicationScanner: Sendable {
                 allocatedBytes: bytes,
                 evidence: evidence,
                 bundleIdentifier: app.bundleIdentifier,
+                runtimeBundleIdentifier: app.bundleIdentifier,
                 risk: risk,
                 proposedAction: decision.action,
                 isSelectedByDefault: decision.isSelectedByDefault,

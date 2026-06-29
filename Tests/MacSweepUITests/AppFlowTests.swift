@@ -17,3 +17,55 @@ import Testing
     #expect(store.cleanupReport?.outcomes.map(\.status) == [.succeeded, .failed])
     #expect(await writer.writeCount == 1)
 }
+
+@MainActor
+@Test func cleanupKeepsCompletedReportWhenReceiptWriteFails() async {
+    let snapshot = ScanSnapshot.mixedRiskFixture
+    let environment = AppEnvironment(
+        scanEvents: {
+            AsyncStream { continuation in
+                continuation.yield(.finished(snapshot))
+                continuation.finish()
+            }
+        },
+        makePlan: { snapshot, ids, acknowledged in
+            try CleanupPlanner().makePlan(
+                snapshot: snapshot,
+                selectedIDs: ids,
+                riskAcknowledged: acknowledged
+            )
+        },
+        execute: { plan in
+            CleanupReport(
+                id: UUID(),
+                planID: plan.id,
+                startedAt: Date(),
+                completedAt: Date(),
+                outcomes: plan.operations.map { operation in
+                    CleanupOutcome(
+                        operationID: operation.id,
+                        originalURL: operation.url,
+                        resultingTrashURL: nil,
+                        action: operation.action,
+                        estimatedBytes: operation.estimatedBytes,
+                        actualReclaimedBytes: operation.estimatedBytes,
+                        status: .succeeded,
+                        error: nil
+                    )
+                }
+            )
+        },
+        writeReceipt: { _, _ in throw CocoaError(.fileWriteNoPermission) },
+        freeDiskBytes: { 1_000 },
+        loadReceipts: { [] }
+    )
+    let store = AppStore(environment: environment)
+
+    await store.scan()
+    store.selectAllSafe()
+    await store.confirmCleanup(riskAcknowledged: false)
+
+    #expect(store.phase == .completed)
+    #expect(store.cleanupReport != nil)
+    #expect(store.errorMessage?.contains("receipt could not be saved") == true)
+}

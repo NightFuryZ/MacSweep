@@ -12,6 +12,24 @@ public struct StaleResourceError: LocalizedError, Equatable, Sendable {
     }
 }
 
+public struct RuntimeResourceError: LocalizedError, Equatable, Sendable {
+    public let path: String
+    public let bundleIdentifier: String
+
+    public var errorDescription: String? {
+        "Resource is still in use by \(bundleIdentifier): \(path)"
+    }
+
+    public init(path: String, bundleIdentifier: String) {
+        self.path = path
+        self.bundleIdentifier = bundleIdentifier
+    }
+}
+
+public protocol ExecutionRuntime: Sendable {
+    func isApplicationRunning(bundleIdentifier: String) async -> Bool
+}
+
 public protocol ExecutionFileSystem: Sendable {
     func validateCurrentFingerprint(
         _ fingerprint: FileFingerprint,
@@ -110,9 +128,11 @@ public struct CleanupReport: Identifiable, Codable, Hashable, Sendable {
 
 public actor CleanupExecutor {
     private let fileSystem: any ExecutionFileSystem
+    private let runtime: (any ExecutionRuntime)?
 
-    public init(fileSystem: any ExecutionFileSystem) {
+    public init(fileSystem: any ExecutionFileSystem, runtime: (any ExecutionRuntime)? = nil) {
         self.fileSystem = fileSystem
+        self.runtime = runtime
     }
 
     public func execute(_ plan: CleanupPlan) async -> CleanupReport {
@@ -125,6 +145,15 @@ public actor CleanupExecutor {
             }
 
             do {
+                if let runtimeBundleIdentifier = operation.runtimeBundleIdentifier,
+                   let runtime,
+                   await runtime.isApplicationRunning(bundleIdentifier: runtimeBundleIdentifier) {
+                    throw RuntimeResourceError(
+                        path: operation.url.path,
+                        bundleIdentifier: runtimeBundleIdentifier
+                    )
+                }
+
                 let currentBytes = try await fileSystem.validateCurrentFingerprint(
                     operation.fingerprint,
                     at: operation.url,
@@ -162,6 +191,19 @@ public actor CleanupExecutor {
                     )
                 )
             } catch let error as StaleResourceError {
+                outcomes.append(
+                    CleanupOutcome(
+                        operationID: operation.id,
+                        originalURL: operation.url,
+                        resultingTrashURL: nil,
+                        action: operation.action,
+                        estimatedBytes: operation.estimatedBytes,
+                        actualReclaimedBytes: 0,
+                        status: .skipped,
+                        error: CleanupErrorInfo(error)
+                    )
+                )
+            } catch let error as RuntimeResourceError {
                 outcomes.append(
                     CleanupOutcome(
                         operationID: operation.id,

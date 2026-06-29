@@ -60,7 +60,7 @@ extension AppEnvironment {
             TrashScanner(trashURL: home.appending(path: ".Trash"))
         ]
         let coordinator = ScanCoordinator(scanners: scanners, maxConcurrent: 3)
-        let executor = CleanupExecutor(fileSystem: fileSystem)
+        let executor = CleanupExecutor(fileSystem: fileSystem, runtime: workspace)
         let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
             ?? "0.1.0"
 

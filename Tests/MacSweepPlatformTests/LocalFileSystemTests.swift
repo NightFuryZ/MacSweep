@@ -68,6 +68,26 @@ import Testing
     #expect(size.logical >= 4_096)
 }
 
+@Test func validateCurrentFingerprintReturnsRecursiveDirectorySize() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let folder = root.appending(path: "Fixture")
+    let payload = folder.appending(path: "payload")
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data(repeating: 1, count: 2_048).write(to: payload)
+
+    let fileSystem = LocalFileSystem()
+    let fingerprint = try await fileSystem.metadata(at: folder).fingerprint
+    let size = try await fileSystem.validateCurrentFingerprint(
+        fingerprint,
+        at: folder,
+        allowedRoot: root
+    )
+
+    #expect(size >= 2_048)
+}
+
 @Test func recursiveSizeRejectsMissingRoot() async {
     let missingRoot = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
 

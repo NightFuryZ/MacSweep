@@ -49,6 +49,18 @@ actor FakeExecutionFileSystem: ExecutionFileSystem {
     }
 }
 
+actor FakeExecutionRuntime: ExecutionRuntime {
+    let runningBundleIdentifiers: Set<String>
+
+    init(runningBundleIdentifiers: Set<String>) {
+        self.runningBundleIdentifiers = runningBundleIdentifiers
+    }
+
+    func isApplicationRunning(bundleIdentifier: String) async -> Bool {
+        runningBundleIdentifiers.contains(bundleIdentifier)
+    }
+}
+
 enum CandidateFixture {
     static let riskyReportOnly: (snapshot: ScanSnapshot, candidate: CleanupCandidate) = {
         let url = URL(fileURLWithPath: "/fixture/ambiguous")

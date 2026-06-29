@@ -28,10 +28,18 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
         var orphanEvidence: [OrphanEvidence] = []
         var failures: [String] = []
 
-        for root in supportRoots {
+        scanRoots: for root in supportRoots {
+            if Task.isCancelled {
+                break scanRoots
+            }
+
             do {
                 let children = try await fileSystem.children(of: root)
                 for child in children {
+                    if Task.isCancelled {
+                        break scanRoots
+                    }
+
                     do {
                         let metadata = try await fileSystem.metadata(at: child)
                         guard metadata.type != .symbolicLink else { continue }
@@ -141,7 +149,7 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
             )
         }
 
-        if basename.split(separator: ".").count >= 3 {
+        if isLikelyBundleIdentifier(basename) {
             return .orphan(
                 OrphanEvidence(
                     url: child,
@@ -168,6 +176,17 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
 
     private func normalized(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func isLikelyBundleIdentifier(_ value: String) -> Bool {
+        let parts = value.split(separator: ".")
+        guard parts.count >= 2 else { return false }
+        guard value == value.lowercased() else { return false }
+        return parts.allSatisfy { part in
+            part.isEmpty == false && part.allSatisfy { character in
+                character.isLetter || character.isNumber || character == "-"
+            }
+        }
     }
 
     private func failureMessage(url: URL, error: Error) -> String {

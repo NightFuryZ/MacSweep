@@ -64,6 +64,46 @@ import Testing
     #expect(result.failure?.message.contains(logsRoot.path) == true)
 }
 
+@Test func liveScannerTreatsPlainFolderNamesAsSimilarityNotBundleIdentifiers() async throws {
+    let workspace = FakeWorkspace(applications: [])
+    let cachesRoot = URL(fileURLWithPath: "/Users/test/Library/Application Support")
+    let fileSystem = FakeFileSystem(
+        childrenByRoot: [
+            cachesRoot.path: [cachesRoot.appending(path: "Kiro")]
+        ],
+        metadataByURL: [
+            cachesRoot.appending(path: "Kiro").path: FileMetadata(
+                canonicalURL: cachesRoot.appending(path: "Kiro"),
+                type: .directory,
+                logicalBytes: 512,
+                allocatedBytes: 512,
+                modificationDate: .distantPast,
+                resourceIdentifier: "kiro"
+            )
+        ],
+        recursiveSizesByURL: [
+            cachesRoot.appending(path: "Kiro").path: (logical: 512, allocated: 512)
+        ],
+        failingRoots: []
+    )
+
+    let scanner = LiveApplicationResourceScanner(
+        workspace: workspace,
+        fileSystem: fileSystem,
+        applicationRoots: [URL(fileURLWithPath: "/Applications")],
+        supportRoots: [cachesRoot]
+    )
+
+    let result = await scanner.scan(
+        context: ScanContext(fileSystem: DummyScanFileSystem(), now: Date())
+    )
+
+    #expect(result.candidates.count == 1)
+    #expect(result.candidates[0].risk == .risky)
+    #expect(result.candidates[0].proposedAction == .reportOnly)
+    #expect(result.candidates[0].evidence.first?.kind == .nameSimilarity)
+}
+
 private struct DummyScanFileSystem: ScanFileSystem {
     func inspect(_ url: URL) async throws -> ScanEntry? {
         nil
