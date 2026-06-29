@@ -20,26 +20,35 @@ public struct CleanerWindowView: View {
             }
             .navigationTitle("MacSweep")
         } detail: {
-            VStack(spacing: 0) {
-                if store.snapshot?.isPartial == true {
-                    Label(
-                        "Some categories could not be scanned. Open the inspector for details.",
-                        systemImage: "exclamationmark.triangle"
-                    )
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.yellow.opacity(0.15))
-                }
+            Group {
+                if section == .history {
+                    HistoryView(receipts: store.receipts)
+                        .task {
+                            await store.loadHistory()
+                        }
+                } else {
+                    VStack(spacing: 0) {
+                        if store.snapshot?.isPartial == true {
+                            Label(
+                                "Some categories could not be scanned. Open the inspector for details.",
+                                systemImage: "exclamationmark.triangle"
+                            )
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.yellow.opacity(0.15))
+                        }
 
-                CandidateTableView(
-                    store: store,
-                    section: section ?? .overview,
-                    searchText: searchText,
-                    selectedRisk: selectedRisk,
-                    inspectedCandidateID: $inspectedCandidateID
-                )
+                        CandidateTableView(
+                            store: store,
+                            section: section ?? .overview,
+                            searchText: searchText,
+                            selectedRisk: selectedRisk,
+                            inspectedCandidateID: $inspectedCandidateID
+                        )
+                    }
+                    .searchable(text: $searchText)
+                }
             }
-            .searchable(text: $searchText)
             .toolbar {
                 Button {
                     store.startScan()
