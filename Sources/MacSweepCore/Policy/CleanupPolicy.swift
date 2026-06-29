@@ -1,7 +1,17 @@
-public struct PolicyDecision: Equatable, Sendable {
+public struct PolicyDecision: Codable, Hashable, Sendable {
     public let action: CleanupAction
     public let isSelectedByDefault: Bool
     public let requiresRiskAcknowledgement: Bool
+
+    public init(
+        action: CleanupAction,
+        isSelectedByDefault: Bool,
+        requiresRiskAcknowledgement: Bool
+    ) {
+        self.action = action
+        self.isSelectedByDefault = isSelectedByDefault
+        self.requiresRiskAcknowledgement = requiresRiskAcknowledgement
+    }
 }
 
 public enum CleanupPolicy {

@@ -83,6 +83,15 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
         fingerprints: [FileFingerprint],
         permissionStatus: PermissionStatus
     ) {
+        precondition(
+            Self.hasAlignedLocations(
+                urls: urls,
+                allowedRoots: allowedRoots,
+                fingerprints: fingerprints
+            ),
+            "CleanupCandidate urls, allowedRoots, and fingerprints must have equal counts"
+        )
+
         self.id = id
         self.displayName = displayName
         self.category = category
@@ -100,6 +109,42 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
         self.permissionStatus = permissionStatus
     }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let urls = try container.decode([URL].self, forKey: .urls)
+        let allowedRoots = try container.decode([URL].self, forKey: .allowedRoots)
+        let fingerprints = try container.decode([FileFingerprint].self, forKey: .fingerprints)
+
+        guard Self.hasAlignedLocations(
+            urls: urls,
+            allowedRoots: allowedRoots,
+            fingerprints: fingerprints
+        ) else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(
+                    codingPath: decoder.codingPath,
+                    debugDescription: "CleanupCandidate urls, allowedRoots, and fingerprints must have equal counts"
+                )
+            )
+        }
+
+        id = try container.decode(UUID.self, forKey: .id)
+        displayName = try container.decode(String.self, forKey: .displayName)
+        category = try container.decode(ResourceCategory.self, forKey: .category)
+        resourceKind = try container.decode(String.self, forKey: .resourceKind)
+        self.urls = urls
+        self.allowedRoots = allowedRoots
+        logicalBytes = try container.decode(Int64.self, forKey: .logicalBytes)
+        allocatedBytes = try container.decode(Int64.self, forKey: .allocatedBytes)
+        evidence = try container.decode([DiscoveryEvidence].self, forKey: .evidence)
+        bundleIdentifier = try container.decodeIfPresent(String.self, forKey: .bundleIdentifier)
+        risk = try container.decode(RiskLevel.self, forKey: .risk)
+        proposedAction = try container.decode(CleanupAction.self, forKey: .proposedAction)
+        isSelectedByDefault = try container.decode(Bool.self, forKey: .isSelectedByDefault)
+        self.fingerprints = fingerprints
+        permissionStatus = try container.decode(PermissionStatus.self, forKey: .permissionStatus)
+    }
+
     public func withPermissionStatus(_ status: PermissionStatus) -> CleanupCandidate {
         CleanupCandidate(
             id: id,
@@ -114,9 +159,19 @@ public struct CleanupCandidate: Identifiable, Codable, Hashable, Sendable {
             bundleIdentifier: bundleIdentifier,
             risk: risk,
             proposedAction: proposedAction,
-            isSelectedByDefault: status == .available ? isSelectedByDefault : false,
+            isSelectedByDefault: status == .available
+                ? CleanupPolicy.decision(for: risk, proposedAction: proposedAction).isSelectedByDefault
+                : false,
             fingerprints: fingerprints,
             permissionStatus: status
         )
+    }
+
+    private static func hasAlignedLocations(
+        urls: [URL],
+        allowedRoots: [URL],
+        fingerprints: [FileFingerprint]
+    ) -> Bool {
+        urls.count == allowedRoots.count && urls.count == fingerprints.count
     }
 }
