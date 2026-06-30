@@ -54,3 +54,26 @@ The app is designed to stay lightweight when idle. Scan work is bounded, cancell
 ## Limitations
 
 Scans and cleanup are manual. MacSweep does not force-quit apps, automatically empty Trash, bypass macOS permissions, or guarantee rollback.
+
+## Development Notes
+
+This repository is currently in a solid personal-MVP state. The core workflow is already in place:
+
+- scan selected resource families
+- classify candidates into safe, review, and risky groups
+- inspect paths and evidence before cleanup
+- confirm destructive actions explicitly
+- revalidate file identity before mutation
+- store local cleanup receipts
+
+Recommended next development areas:
+
+- widen resource discovery beyond the current allowlisted scanners
+- improve orphan detection for more vendor and app patterns
+- add richer restore / undo guidance for Trash-based cleanup
+- expand permission diagnostics for Full Disk Access and blocked folders
+- add better filtering, search, and sorting controls in the detail window
+- consider custom allowlists or exclusions for personal use
+- keep the menu bar summary lightweight and the detailed window as the main control surface
+
+If you continue this project later, treat the current design as "manual, local-first, safety-first" rather than a one-click auto-cleaner.
