@@ -117,7 +117,7 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                     evidence: .exactBundleIdentifier,
                     allowedRoot: root,
                     fingerprint: metadata.fingerprint,
-                    bytes: size.logical
+                    bytes: size.allocated
                 )
             )
         }
@@ -131,7 +131,7 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                     evidence: .exactDisplayName,
                     allowedRoot: root,
                     fingerprint: metadata.fingerprint,
-                    bytes: size.logical
+                    bytes: size.allocated
                 )
             )
         }
@@ -144,7 +144,7 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                     kind: .sharedOwnership,
                     allowedRoot: root,
                     fingerprint: metadata.fingerprint,
-                    bytes: size.logical
+                    bytes: size.allocated
                 )
             )
         }
@@ -157,7 +157,7 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                     kind: .exactBundleIdentifier,
                     allowedRoot: root,
                     fingerprint: metadata.fingerprint,
-                    bytes: size.logical
+                    bytes: size.allocated
                 )
             )
         }
@@ -169,7 +169,7 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                 kind: .nameSimilarity,
                 allowedRoot: root,
                 fingerprint: metadata.fingerprint,
-                bytes: size.logical
+                bytes: size.allocated
             )
         )
     }

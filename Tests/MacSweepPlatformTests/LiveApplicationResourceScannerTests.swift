@@ -104,6 +104,104 @@ import Testing
     #expect(result.candidates[0].evidence.first?.kind == .nameSimilarity)
 }
 
+@Test func liveScannerUsesAllocatedBytesForOwnedResources() async throws {
+    let applicationRoot = URL(fileURLWithPath: "/Applications")
+    let supportRoot = URL(fileURLWithPath: "/Users/test/Library/Caches")
+    let resourceURL = supportRoot.appending(path: "Kiro")
+    let workspace = FakeWorkspace(
+        applications: [
+            InstalledApplication(
+                url: applicationRoot.appending(path: "Kiro.app"),
+                displayName: "Kiro",
+                bundleIdentifier: "dev.kiro.desktop",
+                version: "1.0",
+                isRunning: false,
+                isRemovable: true,
+                allowedRoot: applicationRoot,
+                fingerprint: FileFingerprint(
+                    canonicalPath: applicationRoot.appending(path: "Kiro.app").path,
+                    resourceIdentifier: nil,
+                    modificationDate: nil,
+                    fileType: "directory"
+                ),
+                bytes: 300
+            )
+        ]
+    )
+    let fileSystem = FakeFileSystem(
+        childrenByRoot: [
+            supportRoot.path: [resourceURL]
+        ],
+        metadataByURL: [
+            resourceURL.path: FileMetadata(
+                canonicalURL: resourceURL,
+                type: .directory,
+                logicalBytes: 10_000,
+                allocatedBytes: 1_000,
+                modificationDate: .distantPast,
+                resourceIdentifier: "cache"
+            )
+        ],
+        recursiveSizesByURL: [
+            resourceURL.path: (logical: 10_000, allocated: 1_000)
+        ],
+        failingRoots: []
+    )
+
+    let scanner = LiveApplicationResourceScanner(
+        workspace: workspace,
+        fileSystem: fileSystem,
+        applicationRoots: [applicationRoot],
+        supportRoots: [supportRoot]
+    )
+
+    let result = await scanner.scan(
+        context: ScanContext(fileSystem: DummyScanFileSystem(), now: Date())
+    )
+
+    #expect(result.candidates.count == 1)
+    #expect(result.candidates[0].allocatedBytes == 1_300)
+}
+
+@Test func liveScannerUsesAllocatedBytesForOrphans() async throws {
+    let supportRoot = URL(fileURLWithPath: "/Users/test/Library/Containers")
+    let orphanURL = supportRoot.appending(path: "com.example.leftover")
+    let workspace = FakeWorkspace(applications: [])
+    let fileSystem = FakeFileSystem(
+        childrenByRoot: [
+            supportRoot.path: [orphanURL]
+        ],
+        metadataByURL: [
+            orphanURL.path: FileMetadata(
+                canonicalURL: orphanURL,
+                type: .directory,
+                logicalBytes: 20_000,
+                allocatedBytes: 2_000,
+                modificationDate: .distantPast,
+                resourceIdentifier: "orphan"
+            )
+        ],
+        recursiveSizesByURL: [
+            orphanURL.path: (logical: 20_000, allocated: 2_000)
+        ],
+        failingRoots: []
+    )
+
+    let scanner = LiveApplicationResourceScanner(
+        workspace: workspace,
+        fileSystem: fileSystem,
+        applicationRoots: [URL(fileURLWithPath: "/Applications")],
+        supportRoots: [supportRoot]
+    )
+
+    let result = await scanner.scan(
+        context: ScanContext(fileSystem: DummyScanFileSystem(), now: Date())
+    )
+
+    #expect(result.candidates.count == 1)
+    #expect(result.candidates[0].allocatedBytes == 2_000)
+}
+
 private struct DummyScanFileSystem: ScanFileSystem {
     func inspect(_ url: URL) async throws -> ScanEntry? {
         nil

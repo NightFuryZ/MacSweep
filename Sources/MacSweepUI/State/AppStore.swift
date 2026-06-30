@@ -76,7 +76,7 @@ public final class AppStore: ObservableObject {
     }
 
     public var reclaimableText: String {
-        ByteCountFormatter.string(candidates.reduce(Int64(0)) { $0 + $1.allocatedBytes })
+        ByteCountFormatter.string(reclaimableEntries.reduce(Int64(0)) { $0 + $1.bytes })
     }
 
     public var freeSpaceText: String {
@@ -85,13 +85,17 @@ public final class AppStore: ObservableObject {
 
     public var safeTotalText: String {
         ByteCountFormatter.string(
-            candidates.filter { $0.risk == .safe }.reduce(Int64(0)) { $0 + $1.allocatedBytes }
+            reclaimableEntries
+                .filter { $0.risk == .safe }
+                .reduce(Int64(0)) { $0 + $1.bytes }
         )
     }
 
     public var reviewTotalText: String {
         ByteCountFormatter.string(
-            candidates.filter { $0.risk != .safe }.reduce(Int64(0)) { $0 + $1.allocatedBytes }
+            reclaimableEntries
+                .filter { $0.risk != .safe }
+                .reduce(Int64(0)) { $0 + $1.bytes }
         )
     }
 
@@ -143,6 +147,48 @@ public final class AppStore: ObservableObject {
     public func dismissCompletion() {
         if phase == .completed {
             phase = .results
+        }
+    }
+
+    private var reclaimableEntries: [ReclaimableEntry] {
+        let entries = candidates.flatMap(ReclaimableEntry.entries(for:))
+        let acceptedPaths = Set(
+            PathDeduplicator.leafOperations(from: entries.map(\.url)).map {
+                $0.standardizedFileURL.path
+            }
+        )
+
+        let acceptedEntries = entries.filter { acceptedPaths.contains($0.path) }
+        return Dictionary(grouping: acceptedEntries, by: \.path)
+            .compactMap { _, entries in entries.max { $0.bytes < $1.bytes } }
+    }
+}
+
+private struct ReclaimableEntry {
+    let url: URL
+    let path: String
+    let risk: RiskLevel
+    let bytes: Int64
+
+    static func entries(for candidate: CleanupCandidate) -> [ReclaimableEntry] {
+        guard candidate.permissionStatus == .available,
+              candidate.proposedAction != .reportOnly,
+              candidate.urls.isEmpty == false else {
+            return []
+        }
+
+        let count = Int64(candidate.urls.count)
+        let baseBytes = candidate.allocatedBytes / count
+        let remainder = candidate.allocatedBytes % count
+
+        return candidate.urls.indices.map { index in
+            let url = candidate.urls[index]
+            return ReclaimableEntry(
+                url: url,
+                path: url.standardizedFileURL.path,
+                risk: candidate.risk,
+                bytes: baseBytes + (index == 0 ? remainder : 0)
+            )
         }
     }
 }
