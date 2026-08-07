@@ -124,6 +124,8 @@ public final class AppStore: ObservableObject {
             let report = await environment.execute(plan)
             cleanupReport = report
             freeDiskBytes = await environment.freeDiskBytes()
+            self.snapshot = nil
+            selectedCandidateIDs = []
             phase = .completed
             do {
                 try await environment.writeReceipt(snapshot, report)
@@ -146,7 +148,8 @@ public final class AppStore: ObservableObject {
 
     public func dismissCompletion() {
         if phase == .completed {
-            phase = .results
+            phase = .scanning
+            startScan()
         }
     }
 

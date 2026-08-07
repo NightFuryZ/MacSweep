@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 @testable import MacSweepCore
 @testable import MacSweepUI
 
@@ -11,7 +12,10 @@ actor ReceiptWriterSpy {
 }
 
 extension AppEnvironment {
-    static func partialCleanupFixture(receiptWriter: ReceiptWriterSpy) -> AppEnvironment {
+    static func partialCleanupFixture(
+        receiptWriter: ReceiptWriterSpy,
+        rescanSnapshot: ScanSnapshot? = nil
+    ) -> AppEnvironment {
         func safe(_ name: String) -> CleanupCandidate {
             let url = URL(fileURLWithPath: "/fixture/\(name)")
             return CleanupCandidate(
@@ -48,11 +52,17 @@ extension AppEnvironment {
             completedScannerIDs: ["fixture"],
             failures: []
         )
+        let scanIndex = Mutex(0)
 
         return AppEnvironment(
             scanEvents: {
-                AsyncStream { stream in
-                    stream.yield(.finished(snapshot))
+                let currentSnapshot = scanIndex.withLock { index in
+                    let current = index == 0 ? snapshot : (rescanSnapshot ?? snapshot)
+                    index += 1
+                    return current
+                }
+                return AsyncStream<ScanEvent> { stream in
+                    stream.yield(.finished(currentSnapshot))
                     stream.finish()
                 }
             },
