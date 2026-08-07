@@ -137,6 +137,110 @@ import Testing
     #expect(result.failure == nil)
 }
 
+@Test func ruleScannerDoesNotPromoteDirectoryWhenAllChildrenAreRecent() async throws {
+    let root = URL(fileURLWithPath: "/fixture/Logs")
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+    let day: TimeInterval = 86_400
+    let reportRoot = root.appending(path: "DiagnosticReports")
+    let recentReport = reportRoot.appending(path: "recent.report")
+    let fileSystem = ScannerFileSystem.fixture(
+        [
+            reportRoot.path: .directory(bytes: 1_024),
+            recentReport.path: .file(bytes: 200)
+        ],
+        modificationDates: [
+            reportRoot.path: now.addingTimeInterval(-20 * day),
+            recentReport.path: now.addingTimeInterval(-2 * day)
+        ]
+    )
+    let rule = CleanupRule(
+        id: "old-logs",
+        displayName: "Old application logs",
+        root: root,
+        relativePaths: ["DiagnosticReports"],
+        category: .cachesAndLogs,
+        risk: .safe,
+        action: .permanentDelete,
+        minimumAge: 14 * day,
+        explanation: "Diagnostic logs older than fourteen days"
+    )
+
+    let result = await RuleScanner(id: "logs", rules: [rule]).scan(
+        context: ScanContext(fileSystem: fileSystem, now: now)
+    )
+
+    #expect(result.candidates.isEmpty)
+    #expect(result.failure == nil)
+}
+
+@Test func ruleScannerFindsOldLeavesInsideRecentlyModifiedDirectories() async throws {
+    let root = URL(fileURLWithPath: "/fixture/Logs")
+    let now = Date(timeIntervalSince1970: 2_000_000_000)
+    let day: TimeInterval = 86_400
+    let reportRoot = root.appending(path: "DiagnosticReports")
+    let nestedDirectory = reportRoot.appending(path: "Archived")
+    let oldReport = nestedDirectory.appending(path: "old.report")
+    let recentReport = nestedDirectory.appending(path: "recent.report")
+    let fileSystem = ScannerFileSystem.fixture(
+        [
+            reportRoot.path: .directory(bytes: 1_024),
+            nestedDirectory.path: .directory(bytes: 800),
+            oldReport.path: .file(bytes: 400),
+            recentReport.path: .file(bytes: 200)
+        ],
+        modificationDates: [
+            reportRoot.path: now.addingTimeInterval(-1 * day),
+            nestedDirectory.path: now.addingTimeInterval(-1 * day),
+            oldReport.path: now.addingTimeInterval(-20 * day),
+            recentReport.path: now.addingTimeInterval(-2 * day)
+        ]
+    )
+    let rule = CleanupRule(
+        id: "old-logs",
+        displayName: "Old application logs",
+        root: root,
+        relativePaths: ["DiagnosticReports"],
+        category: .cachesAndLogs,
+        risk: .safe,
+        action: .permanentDelete,
+        minimumAge: 14 * day,
+        explanation: "Diagnostic logs older than fourteen days"
+    )
+
+    let result = await RuleScanner(id: "logs", rules: [rule]).scan(
+        context: ScanContext(fileSystem: fileSystem, now: now)
+    )
+
+    #expect(result.candidates.map(\.urls) == [[oldReport]])
+    #expect(result.failure == nil)
+}
+
+@Test func ruleScannerSkipsAgeGatedRootSymlink() async throws {
+    let root = URL(fileURLWithPath: "/fixture/Logs")
+    let linkedReports = root.appending(path: "DiagnosticReports")
+    let fileSystem = ScannerFileSystem.fixture([
+        linkedReports.path: .symbolicLink
+    ])
+    let rule = CleanupRule(
+        id: "old-logs",
+        displayName: "Old application logs",
+        root: root,
+        relativePaths: ["DiagnosticReports"],
+        category: .cachesAndLogs,
+        risk: .safe,
+        action: .permanentDelete,
+        minimumAge: 14 * 86_400,
+        explanation: "Diagnostic logs older than fourteen days"
+    )
+
+    let result = await RuleScanner(id: "logs", rules: [rule]).scan(
+        context: ScanContext(fileSystem: fileSystem, now: Date())
+    )
+
+    #expect(result.candidates.isEmpty)
+    #expect(result.failure == nil)
+}
+
 @Test func defaultCacheRulesRemainExplicit() {
     let home = URL(fileURLWithPath: "/Users/fixture")
     let downloads = home.appending(path: "Downloads")

@@ -37,6 +37,17 @@ import MacSweepCore
     #expect(Set([decoded]).contains(original))
 }
 
+@Test func fileFingerprintDecodesLegacyPayloadWithoutDescendantSignature() throws {
+    let data = Data(
+        #"{"canonicalPath":"/tmp/cache","resourceIdentifier":null,"modificationDate":null,"fileType":"directory"}"#.utf8
+    )
+
+    let fingerprint = try JSONDecoder().decode(FileFingerprint.self, from: data)
+
+    #expect(fingerprint.canonicalPath == "/tmp/cache")
+    #expect(fingerprint.descendantSignature == nil)
+}
+
 @Test func decodingRejectsMisalignedCandidateLocations() throws {
     let malformed = EncodedCleanupCandidate(
         id: UUID(),

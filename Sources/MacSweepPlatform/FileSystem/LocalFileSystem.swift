@@ -1,16 +1,10 @@
+import CryptoKit
 import Foundation
 import MacSweepCore
 
 public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
     private let manager = FileManager.default
     private let pathSafetyValidator: PathSafetyValidator
-    private struct SizeCacheKey: Hashable {
-        let path: String
-        let resourceIdentifier: String?
-        let modificationDate: Date?
-    }
-
-    private var sizeCache: [SizeCacheKey: (logical: Int64, allocated: Int64)] = [:]
     private let keys: Set<URLResourceKey> = [
         .isRegularFileKey,
         .isDirectoryKey,
@@ -58,118 +52,147 @@ public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
         ).sorted { $0.standardizedFileURL.path < $1.standardizedFileURL.path }
     }
 
-    public func recursiveSize(of url: URL) throws -> (logical: Int64, allocated: Int64) {
+    public func recursiveSize(of url: URL) async throws -> (logical: Int64, allocated: Int64) {
+        let snapshot = try await recursiveSnapshot(of: url)
+        return (snapshot.logicalBytes, snapshot.allocatedBytes)
+    }
+
+    public func recursiveSnapshot(of url: URL) async throws -> FileTreeSnapshot {
         let rootMetadata = try metadata(at: url)
         guard rootMetadata.type != .symbolicLink else {
-            return (0, 0)
+            return FileTreeSnapshot(
+                fingerprint: rootMetadata.fingerprint,
+                logicalBytes: 0,
+                allocatedBytes: 0
+            )
         }
         guard rootMetadata.type == .directory else {
-            return (rootMetadata.logicalBytes, rootMetadata.allocatedBytes)
-        }
-
-        let cacheKey = SizeCacheKey(
-            path: rootMetadata.canonicalURL.path,
-            resourceIdentifier: rootMetadata.resourceIdentifier,
-            modificationDate: rootMetadata.modificationDate
-        )
-        if let cached = sizeCache[cacheKey] {
-            return cached
-        }
-
-        var enumerationError: Error?
-        guard let enumerator = manager.enumerator(
-            at: url,
-            includingPropertiesForKeys: Array(keys),
-            options: [],
-            errorHandler: { _, error in
-                enumerationError = error
-                return false
-            }
-        ) else {
-            throw CocoaError(
-                .fileReadUnknown,
-                userInfo: [NSFilePathErrorKey: url.path]
+            return FileTreeSnapshot(
+                fingerprint: rootMetadata.fingerprint,
+                logicalBytes: rootMetadata.logicalBytes,
+                allocatedBytes: rootMetadata.allocatedBytes
             )
         }
 
         var logicalBytes: Int64 = 0
         var allocatedBytes: Int64 = 0
+        var hasher = SHA256()
+        var pendingDirectories = [rootMetadata.canonicalURL]
+        var directoryIndex = 0
 
-        for case let child as URL in enumerator {
-            if Task.isCancelled {
-                break
+        while directoryIndex < pendingDirectories.count {
+            try Task.checkCancellation()
+            let directory = pendingDirectories[directoryIndex]
+            directoryIndex += 1
+
+            for child in try children(of: directory) {
+                try Task.checkCancellation()
+                let childMetadata = try metadata(at: child)
+                updateManifest(
+                    hasher: &hasher,
+                    root: rootMetadata.canonicalURL,
+                    metadata: childMetadata
+                )
+
+                guard childMetadata.type != .symbolicLink else { continue }
+                logicalBytes += childMetadata.logicalBytes
+                allocatedBytes += childMetadata.allocatedBytes
+                if childMetadata.type == .directory {
+                    pendingDirectories.append(childMetadata.canonicalURL)
+                }
             }
-
-            let values = try child.resourceValues(forKeys: keys)
-            if values.isSymbolicLink == true {
-                enumerator.skipDescendants()
-                continue
-            }
-
-            logicalBytes += Int64(values.fileSize ?? 0)
-            allocatedBytes += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
         }
 
-        if let enumerationError {
-            throw enumerationError
-        }
-
-        let size = (logical: logicalBytes, allocated: allocatedBytes)
-        sizeCache[cacheKey] = size
-        return size
+        let signature = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let fingerprint = FileFingerprint(
+            canonicalPath: rootMetadata.fingerprint.canonicalPath,
+            resourceIdentifier: rootMetadata.fingerprint.resourceIdentifier,
+            modificationDate: rootMetadata.fingerprint.modificationDate,
+            fileType: rootMetadata.fingerprint.fileType,
+            descendantSignature: signature
+        )
+        return FileTreeSnapshot(
+            fingerprint: fingerprint,
+            logicalBytes: logicalBytes,
+            allocatedBytes: allocatedBytes
+        )
     }
 
     public func removeItem(
         at url: URL,
         expectedFingerprint: FileFingerprint,
         allowedRoot: URL
-    ) throws {
-        _ = try validatedMetadata(
+    ) async throws {
+        _ = try await mutateItem(
             at: url,
+            action: .permanentDelete,
             expectedFingerprint: expectedFingerprint,
             allowedRoot: allowedRoot
         )
-        try manager.removeItem(at: url)
     }
 
     public func trashItem(
         at url: URL,
         expectedFingerprint: FileFingerprint,
         allowedRoot: URL
-    ) throws -> URL? {
-        _ = try validatedMetadata(
+    ) async throws -> URL? {
+        let result = try await mutateItem(
+            at: url,
+            action: .moveToTrash,
+            expectedFingerprint: expectedFingerprint,
+            allowedRoot: allowedRoot
+        )
+        return result.resultingTrashURL
+    }
+
+    public func mutateItem(
+        at url: URL,
+        action: CleanupAction,
+        expectedFingerprint: FileFingerprint,
+        allowedRoot: URL
+    ) async throws -> FileMutationResult {
+        let currentEntry = try await validatedEntry(
             at: url,
             expectedFingerprint: expectedFingerprint,
             allowedRoot: allowedRoot
         )
-        var resultingURL: NSURL?
-        try manager.trashItem(at: url, resultingItemURL: &resultingURL)
-        return resultingURL as URL?
+
+        var resultingTrashURL: URL?
+        switch action {
+        case .permanentDelete:
+            try manager.removeItem(at: url)
+        case .moveToTrash:
+            var resultingURL: NSURL?
+            try manager.trashItem(at: url, resultingItemURL: &resultingURL)
+            resultingTrashURL = resultingURL as URL?
+        case .reportOnly:
+            break
+        }
+
+        return FileMutationResult(
+            validatedAllocatedBytes: currentEntry.allocatedBytes,
+            resultingTrashURL: resultingTrashURL
+        )
     }
 
     public func validateCurrentFingerprint(
         _ fingerprint: FileFingerprint,
         at url: URL,
         allowedRoot: URL
-    ) throws -> Int64 {
-        let currentMetadata = try validatedMetadata(
+    ) async throws -> Int64 {
+        let currentEntry = try await validatedEntry(
             at: url,
             expectedFingerprint: fingerprint,
             allowedRoot: allowedRoot
         )
-
-        if currentMetadata.type == .directory {
-            return try recursiveSize(of: url).allocated
-        }
-
-        return currentMetadata.allocatedBytes
+        return currentEntry.allocatedBytes
     }
 
-    private func validatedMetadata(
+    private func validatedEntry(
         at url: URL,
         expectedFingerprint: FileFingerprint,
         allowedRoot: URL
-    ) throws -> FileMetadata {
+    ) async throws -> (metadata: FileMetadata, allocatedBytes: Int64) {
         let currentMetadata = try metadata(at: url)
 
         do {
@@ -182,14 +205,47 @@ public actor LocalFileSystem: FileSystemGateway, ExecutionFileSystem {
             throw FileSystemMutationError.unsafePath(error)
         }
 
-        guard currentMetadata.fingerprint == expectedFingerprint else {
-            throw FileSystemMutationError.staleFingerprint(
-                expected: expectedFingerprint,
-                actual: currentMetadata.fingerprint
+        let currentSnapshot = if currentMetadata.type == .directory {
+            try await recursiveSnapshot(of: url)
+        } else {
+            FileTreeSnapshot(
+                fingerprint: currentMetadata.fingerprint,
+                logicalBytes: currentMetadata.logicalBytes,
+                allocatedBytes: currentMetadata.allocatedBytes
             )
         }
 
-        return currentMetadata
+        guard currentSnapshot.fingerprint == expectedFingerprint else {
+            throw StaleResourceError(path: url.path)
+        }
+
+        return (currentMetadata, currentSnapshot.allocatedBytes)
+    }
+
+    private func updateManifest(
+        hasher: inout SHA256,
+        root: URL,
+        metadata: FileMetadata
+    ) {
+        let relativePath = String(
+            metadata.canonicalURL.path.dropFirst(root.path.count)
+        )
+        let fields = [
+            relativePath,
+            metadata.type.rawValue,
+            metadata.resourceIdentifier ?? "",
+            metadata.modificationDate.map { String($0.timeIntervalSinceReferenceDate.bitPattern) } ?? "",
+            String(metadata.logicalBytes),
+            String(metadata.allocatedBytes)
+        ]
+        for field in fields {
+            let data = Data(field.utf8)
+            var length = UInt64(data.count).bigEndian
+            withUnsafeBytes(of: &length) { bytes in
+                hasher.update(data: Data(bytes))
+            }
+            hasher.update(data: data)
+        }
     }
 }
 

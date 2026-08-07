@@ -21,6 +21,44 @@ import Testing
     }
 }
 
+@Test func allowsApplicationLeafUnderApplicationsRoot() throws {
+    let validator = PathSafetyValidator(homeDirectory: URL(fileURLWithPath: "/Users/test"))
+
+    #expect(throws: Never.self) {
+        try validator.validate(
+            path: URL(fileURLWithPath: "/Applications/Fixture.app"),
+            allowedRoot: URL(fileURLWithPath: "/Applications"),
+            metadata: .directory
+        )
+    }
+}
+
+@Test func applicationsRootRemainsProtectedFromDirectMutation() throws {
+    let validator = PathSafetyValidator(homeDirectory: URL(fileURLWithPath: "/Users/test"))
+
+    #expect(throws: PathSafetyError.protectedPath("/Applications")) {
+        try validator.validate(
+            path: URL(fileURLWithPath: "/Applications"),
+            allowedRoot: URL(fileURLWithPath: "/Applications"),
+            metadata: .directory
+        )
+    }
+}
+
+@Test func rejectsBroadHomeAndLibraryAllowedRoots() throws {
+    let validator = PathSafetyValidator(homeDirectory: URL(fileURLWithPath: "/Users/test"))
+
+    for root in ["/", "/Users/test", "/Users/test/Library"] {
+        #expect(throws: PathSafetyError.self) {
+            try validator.validate(
+                path: URL(fileURLWithPath: root).appending(path: "payload"),
+                allowedRoot: URL(fileURLWithPath: root),
+                metadata: .regularFile
+            )
+        }
+    }
+}
+
 @Test func rejectsEscapesAndSymlinks() throws {
     let validator = PathSafetyValidator(homeDirectory: URL(fileURLWithPath: "/Users/test"))
 

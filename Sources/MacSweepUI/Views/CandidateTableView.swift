@@ -89,8 +89,10 @@ public struct CandidateTableView: View {
     private var tableView: some View {
         Table(rows, selection: $inspectedCandidateID) {
             TableColumn("") { candidate in
-                Toggle("", isOn: selection(candidate.id))
+                Toggle("", isOn: selection(candidate))
                     .labelsHidden()
+                    .disabled(store.isCandidateSelectable(candidate) == false)
+                    .help(selectionHelp(candidate))
             }
             .width(34)
 
@@ -108,17 +110,23 @@ public struct CandidateTableView: View {
         }
     }
 
-    private func selection(_ id: UUID) -> Binding<Bool> {
+    private func selection(_ candidate: CleanupCandidate) -> Binding<Bool> {
         Binding(
-            get: { store.selectedCandidateIDs.contains(id) },
+            get: { store.selectedCandidateIDs.contains(candidate.id) },
             set: { selected in
-                if selected {
-                    store.selectedCandidateIDs.insert(id)
-                } else {
-                    store.selectedCandidateIDs.remove(id)
-                }
+                store.setCandidateSelection(candidate.id, selected: selected)
             }
         )
+    }
+
+    private func selectionHelp(_ candidate: CleanupCandidate) -> String {
+        if candidate.permissionStatus != .available {
+            return "This item is unavailable until the required permission or runtime condition is resolved."
+        }
+        if candidate.proposedAction == .reportOnly {
+            return "This item is informational and cannot be cleaned automatically."
+        }
+        return "Include this item in the next cleanup."
     }
 }
 

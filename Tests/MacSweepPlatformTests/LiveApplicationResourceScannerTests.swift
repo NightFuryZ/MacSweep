@@ -202,6 +202,62 @@ import Testing
     #expect(result.candidates[0].allocatedBytes == 2_000)
 }
 
+@Test func liveScannerSkipsUnsafeOwnedResourceAndSurfacesInspectionFailure() async throws {
+    let applicationRoot = URL(fileURLWithPath: "/Applications")
+    let appURL = applicationRoot.appending(path: "Kiro.app")
+    let supportRoot = URL(fileURLWithPath: "/Users/test/Library/Caches")
+    let resourceURL = supportRoot.appending(path: "Kiro")
+    let workspace = FakeWorkspace(applications: [
+        InstalledApplication(
+            url: appURL,
+            displayName: "Kiro",
+            bundleIdentifier: "dev.kiro.desktop",
+            version: "1.0",
+            isRunning: false,
+            isRemovable: true,
+            allowedRoot: applicationRoot,
+            fingerprint: FileFingerprint(
+                canonicalPath: appURL.path,
+                resourceIdentifier: "app",
+                modificationDate: .distantPast,
+                fileType: "directory",
+                descendantSignature: "app-tree"
+            ),
+            bytes: 300
+        )
+    ])
+    let fileSystem = FakeFileSystem(
+        childrenByRoot: [supportRoot.path: [resourceURL]],
+        metadataByURL: [
+            resourceURL.path: FileMetadata(
+                canonicalURL: resourceURL,
+                type: .directory,
+                logicalBytes: 512,
+                allocatedBytes: 512,
+                modificationDate: .distantPast,
+                resourceIdentifier: "cache"
+            )
+        ],
+        recursiveSizesByURL: [:],
+        failingRoots: [],
+        failingInspections: [resourceURL.path]
+    )
+    let scanner = LiveApplicationResourceScanner(
+        workspace: workspace,
+        fileSystem: fileSystem,
+        applicationRoots: [applicationRoot],
+        supportRoots: [supportRoot]
+    )
+
+    let result = await scanner.scan(
+        context: ScanContext(fileSystem: DummyScanFileSystem(), now: Date())
+    )
+
+    #expect(result.candidates.count == 1)
+    #expect(result.candidates[0].urls == [appURL])
+    #expect(result.failure?.message.contains(resourceURL.path) == true)
+}
+
 private struct DummyScanFileSystem: ScanFileSystem {
     func inspect(_ url: URL) async throws -> ScanEntry? {
         nil
@@ -224,11 +280,26 @@ private struct FakeWorkspace: WorkspaceGateway {
     }
 }
 
-private struct FakeFileSystem: FileSystemGateway, ScanFileSystem {
+private struct FakeFileSystem: FileSystemGateway {
     let childrenByRoot: [String: [URL]]
     let metadataByURL: [String: FileMetadata]
     let recursiveSizesByURL: [String: (logical: Int64, allocated: Int64)]
     let failingRoots: Set<String>
+    let failingInspections: Set<String>
+
+    init(
+        childrenByRoot: [String: [URL]],
+        metadataByURL: [String: FileMetadata],
+        recursiveSizesByURL: [String: (logical: Int64, allocated: Int64)],
+        failingRoots: Set<String>,
+        failingInspections: Set<String> = []
+    ) {
+        self.childrenByRoot = childrenByRoot
+        self.metadataByURL = metadataByURL
+        self.recursiveSizesByURL = recursiveSizesByURL
+        self.failingRoots = failingRoots
+        self.failingInspections = failingInspections
+    }
 
     func metadata(at url: URL) async throws -> FileMetadata {
         guard let metadata = metadataByURL[url.path] else {
@@ -249,16 +320,23 @@ private struct FakeFileSystem: FileSystemGateway, ScanFileSystem {
     }
 
     func inspect(_ url: URL) async throws -> ScanEntry? {
+        if failingInspections.contains(url.path) {
+            throw CocoaError(.fileReadNoPermission)
+        }
         guard let metadata = metadataByURL[url.path] else { return nil }
+        let size = metadata.type == .directory
+            ? recursiveSizesByURL[url.path] ?? (0, 0)
+            : (metadata.logicalBytes, metadata.allocatedBytes)
         return ScanEntry(
             fingerprint: FileFingerprint(
                 canonicalPath: metadata.canonicalURL.path,
                 resourceIdentifier: metadata.resourceIdentifier,
                 modificationDate: metadata.modificationDate,
-                fileType: metadata.type.rawValue
+                fileType: metadata.type.rawValue,
+                descendantSignature: metadata.type == .directory ? "fixture-tree" : nil
             ),
-            logicalBytes: metadata.logicalBytes,
-            allocatedBytes: metadata.allocatedBytes,
+            logicalBytes: size.0,
+            allocatedBytes: size.1,
             modificationDate: metadata.modificationDate
         )
     }

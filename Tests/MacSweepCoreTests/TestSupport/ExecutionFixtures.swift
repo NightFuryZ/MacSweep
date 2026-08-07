@@ -9,6 +9,8 @@ actor FakeExecutionFileSystem: ExecutionFileSystem {
     }
 
     let validation: [String: Validation]
+    private(set) var validationCount = 0
+    private(set) var mutationCount = 0
     private(set) var removedPaths: [String] = []
     private(set) var trashedPaths: [String] = []
 
@@ -16,36 +18,35 @@ actor FakeExecutionFileSystem: ExecutionFileSystem {
         self.validation = validation
     }
 
-    func validateCurrentFingerprint(
-        _ fingerprint: FileFingerprint,
+    func mutateItem(
         at url: URL,
+        action: CleanupAction,
+        expectedFingerprint: FileFingerprint,
         allowedRoot: URL
-    ) async throws -> Int64 {
+    ) async throws -> FileMutationResult {
+        mutationCount += 1
         switch validation[url.path, default: .valid] {
         case .valid:
-            return 10
+            break
         case .stale:
             throw StaleResourceError(path: url.path)
         case .protected:
             throw PathSafetyError.protectedPath(url.path)
         }
-    }
 
-    func removeItem(
-        at url: URL,
-        expectedFingerprint: FileFingerprint,
-        allowedRoot: URL
-    ) async throws {
-        removedPaths.append(url.path)
-    }
-
-    func trashItem(
-        at url: URL,
-        expectedFingerprint: FileFingerprint,
-        allowedRoot: URL
-    ) async throws -> URL? {
-        trashedPaths.append(url.path)
-        return URL(fileURLWithPath: "/Users/test/.Trash/\(url.lastPathComponent)")
+        switch action {
+        case .permanentDelete:
+            removedPaths.append(url.path)
+            return FileMutationResult(validatedAllocatedBytes: 10, resultingTrashURL: nil)
+        case .moveToTrash:
+            trashedPaths.append(url.path)
+            return FileMutationResult(
+                validatedAllocatedBytes: 10,
+                resultingTrashURL: URL(fileURLWithPath: "/Users/test/.Trash/\(url.lastPathComponent)")
+            )
+        case .reportOnly:
+            return FileMutationResult(validatedAllocatedBytes: 0, resultingTrashURL: nil)
+        }
     }
 }
 

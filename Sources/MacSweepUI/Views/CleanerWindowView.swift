@@ -28,13 +28,43 @@ public struct CleanerWindowView: View {
                         }
                 } else {
                     VStack(spacing: 0) {
-                        if store.snapshot?.isPartial == true {
-                            Label(
-                                "Some categories could not be scanned. Open the inspector for details.",
-                                systemImage: "exclamationmark.triangle"
-                            )
+                        if let errorMessage = store.errorMessage {
+                            HStack(alignment: .firstTextBaseline) {
+                                Label(errorMessage, systemImage: "xmark.octagon")
+                                Spacer()
+                                Button {
+                                    store.dismissError()
+                                } label: {
+                                    Image(systemName: "xmark")
+                                }
+                                .buttonStyle(.plain)
+                                .help("Dismiss")
+                            }
                             .padding(8)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.red.opacity(0.12))
+                        }
+
+                        if store.scanFailures.isEmpty == false {
+                            DisclosureGroup {
+                                ForEach(Array(store.scanFailures.enumerated()), id: \.offset) { _, failure in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(failure.scannerID)
+                                            .font(.caption.bold())
+                                        Text(failure.message)
+                                            .font(.caption)
+                                            .textSelection(.enabled)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 3)
+                                }
+                            } label: {
+                                Label(
+                                    "Some categories could not be scanned",
+                                    systemImage: "exclamationmark.triangle"
+                                )
+                            }
+                            .padding(8)
                             .background(.yellow.opacity(0.15))
                         }
 
@@ -125,8 +155,6 @@ public struct CleanerWindowView: View {
     }
 
     private var canClean: Bool {
-        store.phase == .results &&
-        store.selectedCandidateIDs.isEmpty == false &&
-        store.selectedCandidates.allSatisfy { $0.proposedAction != .reportOnly }
+        store.canBeginCleanup
     }
 }

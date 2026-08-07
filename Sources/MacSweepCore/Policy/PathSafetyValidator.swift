@@ -13,15 +13,19 @@ public enum PathSafetyError: Error, Equatable, Sendable {
 }
 
 public struct PathSafetyValidator: Sendable {
-    private let protectedPaths: Set<String>
+    private let protectedCandidatePaths: Set<String>
+    private let forbiddenAllowedRoots: Set<String>
 
     public init(homeDirectory: URL) {
-        protectedPaths = [
+        let home = homeDirectory.standardizedFileURL.path
+        let library = homeDirectory.appending(path: "Library").standardizedFileURL.path
+        protectedCandidatePaths = [
             "/",
-            homeDirectory.standardizedFileURL.path,
-            homeDirectory.appending(path: "Library").standardizedFileURL.path,
+            home,
+            library,
             "/Applications"
         ]
+        forbiddenAllowedRoots = ["/", home, library]
     }
 
     public func validate(
@@ -34,7 +38,7 @@ public struct PathSafetyValidator: Sendable {
         let resolvedCandidate = path.resolvingSymlinksInPath().standardizedFileURL.path
         let resolvedRoot = allowedRoot.resolvingSymlinksInPath().standardizedFileURL.path
 
-        guard protectedPaths.isDisjoint(with: [candidate, resolvedCandidate, root]) else {
+        guard protectedCandidatePaths.isDisjoint(with: [candidate, resolvedCandidate]) else {
             throw PathSafetyError.protectedPath(candidate)
         }
         guard candidate != root else {
@@ -42,6 +46,9 @@ public struct PathSafetyValidator: Sendable {
         }
         guard root == resolvedRoot else {
             throw PathSafetyError.symlinkedAllowedRoot(root)
+        }
+        guard forbiddenAllowedRoots.isDisjoint(with: [root, resolvedRoot]) else {
+            throw PathSafetyError.protectedPath(candidate)
         }
         guard Self.isDescendant(candidate, of: root),
               Self.isDescendant(resolvedCandidate, of: resolvedRoot) else {

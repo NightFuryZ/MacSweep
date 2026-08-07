@@ -30,24 +30,23 @@ public protocol ExecutionRuntime: Sendable {
     func isApplicationRunning(bundleIdentifier: String) async -> Bool
 }
 
+public struct FileMutationResult: Equatable, Sendable {
+    public let validatedAllocatedBytes: Int64
+    public let resultingTrashURL: URL?
+
+    public init(validatedAllocatedBytes: Int64, resultingTrashURL: URL?) {
+        self.validatedAllocatedBytes = validatedAllocatedBytes
+        self.resultingTrashURL = resultingTrashURL
+    }
+}
+
 public protocol ExecutionFileSystem: Sendable {
-    func validateCurrentFingerprint(
-        _ fingerprint: FileFingerprint,
+    func mutateItem(
         at url: URL,
-        allowedRoot: URL
-    ) async throws -> Int64
-
-    func removeItem(
-        at url: URL,
+        action: CleanupAction,
         expectedFingerprint: FileFingerprint,
         allowedRoot: URL
-    ) async throws
-
-    func trashItem(
-        at url: URL,
-        expectedFingerprint: FileFingerprint,
-        allowedRoot: URL
-    ) async throws -> URL?
+    ) async throws -> FileMutationResult
 }
 
 public enum CleanupOutcomeStatus: String, Codable, Sendable {
@@ -154,38 +153,31 @@ public actor CleanupExecutor {
                     )
                 }
 
-                let currentBytes = try await fileSystem.validateCurrentFingerprint(
-                    operation.fingerprint,
-                    at: operation.url,
-                    allowedRoot: operation.allowedRoot
-                )
-
-                var trashURL: URL?
-                switch operation.action {
-                case .permanentDelete:
-                    try await fileSystem.removeItem(
+                let mutationResult: FileMutationResult
+                if operation.action == .reportOnly {
+                    mutationResult = FileMutationResult(
+                        validatedAllocatedBytes: 0,
+                        resultingTrashURL: nil
+                    )
+                } else {
+                    mutationResult = try await fileSystem.mutateItem(
                         at: operation.url,
+                        action: operation.action,
                         expectedFingerprint: operation.fingerprint,
                         allowedRoot: operation.allowedRoot
                     )
-                case .moveToTrash:
-                    trashURL = try await fileSystem.trashItem(
-                        at: operation.url,
-                        expectedFingerprint: operation.fingerprint,
-                        allowedRoot: operation.allowedRoot
-                    )
-                case .reportOnly:
-                    break
                 }
 
                 outcomes.append(
                     CleanupOutcome(
                         operationID: operation.id,
                         originalURL: operation.url,
-                        resultingTrashURL: trashURL,
+                        resultingTrashURL: mutationResult.resultingTrashURL,
                         action: operation.action,
                         estimatedBytes: operation.estimatedBytes,
-                        actualReclaimedBytes: operation.action == .permanentDelete ? currentBytes : 0,
+                        actualReclaimedBytes: operation.action == .permanentDelete
+                            ? mutationResult.validatedAllocatedBytes
+                            : 0,
                         status: .succeeded,
                         error: nil
                     )

@@ -28,41 +28,27 @@ public struct ScanCoordinator: Sendable {
                 let startedAt = Date()
                 continuation.yield(.started(totalScanners: scanners.count))
 
-                var results: [ScannerResult] = []
+                var indexedResults = [ScannerResult?](repeating: nil, count: scanners.count)
                 var completed = 0
                 let concurrency = max(maxConcurrent, 1)
 
-                for batchStart in stride(from: 0, to: scanners.count, by: concurrency) {
-                    if Task.isCancelled {
-                        break
+                await withTaskGroup(of: (Int, ScannerResult).self) { group in
+                    let initialCount = min(concurrency, scanners.count)
+                    for index in 0..<initialCount {
+                        let scanner = scanners[index]
+                        group.addTask {
+                            (index, await scanner.scan(context: context))
+                        }
                     }
 
-                    let batchEnd = min(batchStart + concurrency, scanners.count)
-                    let batch = Array(scanners[batchStart..<batchEnd])
-
-                    let batchResults = await withTaskGroup(
-                        of: ScannerResult.self,
-                        returning: [ScannerResult].self
-                    ) { group in
-                        for scanner in batch {
-                            group.addTask {
-                                await scanner.scan(context: context)
-                            }
-                        }
-
-                        var values: [ScannerResult] = []
-                        for await value in group {
-                            values.append(value)
-                        }
-                        return values
-                    }
-
-                    results.append(contentsOf: batchResults)
-                    for result in batchResults {
-                        if Task.isCancelled {
+                    var nextIndex = initialCount
+                    while let (index, result) = await group.next() {
+                        guard Task.isCancelled == false else {
+                            group.cancelAll()
                             break
                         }
 
+                        indexedResults[index] = result
                         completed += 1
                         continuation.yield(
                             .scannerCompleted(
@@ -71,6 +57,15 @@ public struct ScanCoordinator: Sendable {
                                 total: scanners.count
                             )
                         )
+
+                        if nextIndex < scanners.count {
+                            let index = nextIndex
+                            let scanner = scanners[index]
+                            nextIndex += 1
+                            group.addTask {
+                                (index, await scanner.scan(context: context))
+                            }
+                        }
                     }
                 }
 
@@ -79,6 +74,7 @@ public struct ScanCoordinator: Sendable {
                     return
                 }
 
+                let results = indexedResults.compactMap { $0 }
                 let snapshot = ScanSnapshot(
                     id: UUID(),
                     startedAt: startedAt,

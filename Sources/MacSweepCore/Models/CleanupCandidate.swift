@@ -35,17 +35,20 @@ public struct FileFingerprint: Codable, Hashable, Sendable {
     public let resourceIdentifier: String?
     public let modificationDate: Date?
     public let fileType: String
+    public let descendantSignature: String?
 
     public init(
         canonicalPath: String,
         resourceIdentifier: String?,
         modificationDate: Date?,
-        fileType: String
+        fileType: String,
+        descendantSignature: String? = nil
     ) {
         self.canonicalPath = canonicalPath
         self.resourceIdentifier = resourceIdentifier
         self.modificationDate = modificationDate
         self.fileType = fileType
+        self.descendantSignature = descendantSignature
     }
 }
 

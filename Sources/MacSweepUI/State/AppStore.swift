@@ -10,7 +10,7 @@ public final class AppStore: ObservableObject {
 
     @Published public private(set) var phase: Phase = .idle
     @Published public private(set) var snapshot: ScanSnapshot?
-    @Published public var selectedCandidateIDs: Set<UUID> = []
+    @Published public private(set) var selectedCandidateIDs: Set<UUID> = []
     @Published public private(set) var progressText = ""
     @Published public private(set) var cleanupReport: CleanupReport?
     @Published public private(set) var freeDiskBytes: Int64 = 0
@@ -18,7 +18,8 @@ public final class AppStore: ObservableObject {
     @Published public private(set) var errorMessage: String?
 
     private let environment: AppEnvironment
-    private var operationTask: Task<Void, Never>?
+    private var operationTask: (id: UUID, task: Task<Void, Never>)?
+    private var activeScanID: UUID?
 
     public init(environment: AppEnvironment) {
         self.environment = environment
@@ -26,23 +27,50 @@ public final class AppStore: ObservableObject {
 
     public func startScan() {
         guard phase != .cleaning else { return }
-        operationTask?.cancel()
-        operationTask = Task(priority: .utility) { await scan() }
+        operationTask?.task.cancel()
+        let scanID = UUID()
+        activeScanID = scanID
+        let task = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            await self.performScan(id: scanID)
+        }
+        operationTask = (scanID, task)
     }
 
     public func scan() async {
-        defer { operationTask = nil }
+        operationTask?.task.cancel()
+        operationTask = nil
+        let scanID = UUID()
+        activeScanID = scanID
+        await performScan(id: scanID)
+    }
+
+    private func performScan(id scanID: UUID) async {
+        defer {
+            if operationTask?.id == scanID {
+                operationTask = nil
+            }
+            if activeScanID == scanID {
+                activeScanID = nil
+            }
+        }
+
+        guard isActiveScan(scanID) else { return }
         phase = .scanning
-        freeDiskBytes = await environment.freeDiskBytes()
-        receipts = await environment.loadReceipts()
-        selectedCandidateIDs = []
         progressText = ""
         cleanupReport = nil
+        errorMessage = nil
+
+        let currentFreeDiskBytes = await environment.freeDiskBytes()
+        guard isActiveScan(scanID) else { return }
+        freeDiskBytes = currentFreeDiskBytes
+
+        let currentReceipts = await environment.loadReceipts()
+        guard isActiveScan(scanID) else { return }
+        receipts = currentReceipts
 
         for await event in environment.scanEvents() {
-            if Task.isCancelled {
-                break
-            }
+            guard isActiveScan(scanID) else { break }
 
             switch event {
             case .started(let total):
@@ -52,16 +80,21 @@ public final class AppStore: ObservableObject {
             case .finished(let value):
                 snapshot = value
                 selectedCandidateIDs = Set(
-                    value.candidates.filter(\.isSelectedByDefault).map(\.id)
+                    value.candidates
+                        .filter { $0.isSelectedByDefault && isCandidateSelectable($0) }
+                        .map(\.id)
                 )
                 phase = .results
+                return
             }
         }
     }
 
     public func cancelCurrentOperation() {
-        operationTask?.cancel()
+        let task = operationTask?.task
+        activeScanID = nil
         operationTask = nil
+        task?.cancel()
         if phase == .scanning {
             phase = snapshot == nil ? .idle : .results
         }
@@ -73,6 +106,40 @@ public final class AppStore: ObservableObject {
 
     public var selectedCandidates: [CleanupCandidate] {
         candidates.filter { selectedCandidateIDs.contains($0.id) }
+    }
+
+    public var scanFailures: [ScannerFailure] {
+        snapshot?.failures ?? []
+    }
+
+    public var canBeginCleanup: Bool {
+        guard phase == .results, selectedCandidateIDs.isEmpty == false else {
+            return false
+        }
+        return selectedCandidates.count == selectedCandidateIDs.count &&
+            selectedCandidates.allSatisfy(isCandidateSelectable)
+    }
+
+    public func isCandidateSelectable(_ candidate: CleanupCandidate) -> Bool {
+        candidate.permissionStatus == .available &&
+            candidate.proposedAction != .reportOnly
+    }
+
+    public func setCandidateSelection(_ id: UUID, selected: Bool) {
+        guard let candidate = candidates.first(where: { $0.id == id }) else {
+            selectedCandidateIDs.remove(id)
+            return
+        }
+        guard selected == false || isCandidateSelectable(candidate) else {
+            selectedCandidateIDs.remove(id)
+            return
+        }
+
+        if selected {
+            selectedCandidateIDs.insert(id)
+        } else {
+            selectedCandidateIDs.remove(id)
+        }
     }
 
     public var reclaimableText: String {
@@ -102,7 +169,7 @@ public final class AppStore: ObservableObject {
     public func selectAllSafe() {
         selectedCandidateIDs = Set(
             candidates
-                .filter { $0.risk == .safe && $0.proposedAction != .reportOnly }
+                .filter { $0.risk == .safe && isCandidateSelectable($0) }
                 .map(\.id)
         )
     }
@@ -112,8 +179,12 @@ public final class AppStore: ObservableObject {
     }
 
     public func beginConfirmation() {
-        guard selectedCandidateIDs.isEmpty == false else { return }
+        guard canBeginCleanup else { return }
         phase = .confirming
+    }
+
+    public func dismissError() {
+        errorMessage = nil
     }
 
     public func confirmCleanup(riskAcknowledged: Bool) async {
@@ -164,6 +235,10 @@ public final class AppStore: ObservableObject {
         let acceptedEntries = entries.filter { acceptedPaths.contains($0.path) }
         return Dictionary(grouping: acceptedEntries, by: \.path)
             .compactMap { _, entries in entries.max { $0.bytes < $1.bytes } }
+    }
+
+    private func isActiveScan(_ scanID: UUID) -> Bool {
+        activeScanID == scanID && Task.isCancelled == false
     }
 }
 

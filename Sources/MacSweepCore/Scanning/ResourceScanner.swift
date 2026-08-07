@@ -2,7 +2,14 @@ import Foundation
 
 public protocol ScanFileSystem: Sendable {
     func inspect(_ url: URL) async throws -> ScanEntry?
+    func inspectShallow(_ url: URL) async throws -> ScanEntry?
     func children(of url: URL) async throws -> [URL]
+}
+
+public extension ScanFileSystem {
+    func inspectShallow(_ url: URL) async throws -> ScanEntry? {
+        try await inspect(url)
+    }
 }
 
 public struct ScanEntry: Sendable {

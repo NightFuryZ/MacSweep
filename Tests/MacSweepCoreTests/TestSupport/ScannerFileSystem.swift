@@ -10,6 +10,7 @@ actor ScannerFileSystem: ScanFileSystem {
     enum Node {
         case directory(bytes: Int64)
         case file(bytes: Int64)
+        case symbolicLink
     }
 
     private let nodes: [String: Node]
@@ -53,6 +54,9 @@ actor ScannerFileSystem: ScanFileSystem {
         case .file(let value):
             bytes = value
             type = "regularFile"
+        case .symbolicLink:
+            bytes = 0
+            type = "symbolicLink"
         }
 
         let modificationDate = modificationDates[url.path] ?? .distantPast

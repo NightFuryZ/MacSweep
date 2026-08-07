@@ -23,23 +23,40 @@ public struct FileMetadata: Equatable, Sendable {
     }
 }
 
-public enum FileSystemMutationError: Error, Equatable, Sendable {
-    case unsafePath(PathSafetyError)
-    case staleFingerprint(expected: FileFingerprint, actual: FileFingerprint)
+public struct FileTreeSnapshot: Equatable, Sendable {
+    public let fingerprint: FileFingerprint
+    public let logicalBytes: Int64
+    public let allocatedBytes: Int64
+
+    public init(
+        fingerprint: FileFingerprint,
+        logicalBytes: Int64,
+        allocatedBytes: Int64
+    ) {
+        self.fingerprint = fingerprint
+        self.logicalBytes = logicalBytes
+        self.allocatedBytes = allocatedBytes
+    }
 }
 
-public protocol FileSystemGateway: Sendable {
+public enum FileSystemMutationError: Error, Equatable, Sendable {
+    case unsafePath(PathSafetyError)
+}
+
+public protocol FileSystemGateway: ScanFileSystem {
     func metadata(at url: URL) async throws -> FileMetadata
-    func children(of url: URL) async throws -> [URL]
     func recursiveSize(of url: URL) async throws -> (logical: Int64, allocated: Int64)
-    func removeItem(
-        at url: URL,
-        expectedFingerprint: FileFingerprint,
-        allowedRoot: URL
-    ) async throws
-    func trashItem(
-        at url: URL,
-        expectedFingerprint: FileFingerprint,
-        allowedRoot: URL
-    ) async throws -> URL?
+    func recursiveSnapshot(of url: URL) async throws -> FileTreeSnapshot
+}
+
+public extension FileSystemGateway {
+    func recursiveSnapshot(of url: URL) async throws -> FileTreeSnapshot {
+        let metadata = try await metadata(at: url)
+        let size = try await recursiveSize(of: url)
+        return FileTreeSnapshot(
+            fingerprint: metadata.fingerprint,
+            logicalBytes: size.logical,
+            allocatedBytes: size.allocated
+        )
+    }
 }

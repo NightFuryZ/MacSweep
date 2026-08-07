@@ -1,4 +1,5 @@
 import Foundation
+import MacSweepCore
 import Testing
 @testable import MacSweepPlatform
 
@@ -78,7 +79,7 @@ import Testing
     try Data(repeating: 1, count: 2_048).write(to: payload)
 
     let fileSystem = LocalFileSystem()
-    let fingerprint = try await fileSystem.metadata(at: folder).fingerprint
+    let fingerprint = try #require(await fileSystem.inspect(folder)).fingerprint
     let size = try await fileSystem.validateCurrentFingerprint(
         fingerprint,
         at: folder,
@@ -86,6 +87,53 @@ import Testing
     )
 
     #expect(size >= 2_048)
+}
+
+@Test func inspectIncludesRecursiveDirectorySignature() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let folder = root.appending(path: "Fixture")
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data([1, 2, 3]).write(to: folder.appending(path: "payload"))
+
+    let entry = try #require(await LocalFileSystem().inspect(folder))
+
+    #expect(entry.fingerprint.descendantSignature?.isEmpty == false)
+}
+
+@Test func guardedRemoveRejectsDescendantOnlyChange() async throws {
+    let allowedRoot = try makeCanonicalTemporaryDirectory()
+    let folder = allowedRoot.appending(path: "Fixture")
+    let payload = folder.appending(path: "payload")
+    defer { try? FileManager.default.removeItem(at: allowedRoot) }
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data([1]).write(to: payload)
+
+    let fileSystem = LocalFileSystem()
+    let rootFingerprintBefore = try await fileSystem.metadata(at: folder).fingerprint
+    let expected = try #require(await fileSystem.inspect(folder)).fingerprint
+
+    try Data([2]).write(to: payload)
+    try FileManager.default.setAttributes(
+        [.modificationDate: Date(timeIntervalSince1970: 1_800_000_000)],
+        ofItemAtPath: payload.path
+    )
+
+    let rootFingerprintAfter = try await fileSystem.metadata(at: folder).fingerprint
+    let actual = try #require(await fileSystem.inspect(folder)).fingerprint
+    #expect(rootFingerprintAfter == rootFingerprintBefore)
+    #expect(actual != expected)
+
+    await #expect(throws: StaleResourceError(path: folder.path)) {
+        try await fileSystem.removeItem(
+            at: folder,
+            expectedFingerprint: expected,
+            allowedRoot: allowedRoot
+        )
+    }
+    #expect(FileManager.default.fileExists(atPath: payload.path))
 }
 
 @Test func recursiveSizeRejectsMissingRoot() async {
@@ -156,6 +204,25 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: fixture.path) == false)
 }
 
+@Test func guardedRemoveItemDeletesUnchangedDirectory() async throws {
+    let allowedRoot = try makeCanonicalTemporaryDirectory()
+    let folder = allowedRoot.appending(path: "Fixture")
+    defer { try? FileManager.default.removeItem(at: allowedRoot) }
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data([1]).write(to: folder.appending(path: "payload"))
+    let fileSystem = LocalFileSystem()
+    let fingerprint = try #require(await fileSystem.inspect(folder)).fingerprint
+
+    try await fileSystem.removeItem(
+        at: folder,
+        expectedFingerprint: fingerprint,
+        allowedRoot: allowedRoot
+    )
+
+    #expect(FileManager.default.fileExists(atPath: folder.path) == false)
+}
+
 @Test func guardedRemoveRejectsStaleFingerprintWithoutDeleting() async throws {
     let allowedRoot = try makeCanonicalTemporaryDirectory()
     let fixture = allowedRoot.appending(path: "payload")
@@ -172,12 +239,7 @@ import Testing
         [.modificationDate: Date(timeIntervalSince1970: 1_700_000_100)],
         ofItemAtPath: fixture.path
     )
-    let currentFingerprint = try await fileSystem.metadata(at: fixture).fingerprint
-
-    await #expect(throws: FileSystemMutationError.staleFingerprint(
-        expected: fingerprint,
-        actual: currentFingerprint
-    )) {
+    await #expect(throws: StaleResourceError(path: fixture.path)) {
         try await fileSystem.removeItem(
             at: fixture,
             expectedFingerprint: fingerprint,

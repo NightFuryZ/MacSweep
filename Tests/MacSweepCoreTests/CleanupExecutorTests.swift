@@ -20,6 +20,15 @@ import Testing
     #expect(await fixture.fileSystem.trashedPaths == ["/fixture/support/app"])
 }
 
+@Test func executorUsesOneMutationWithoutSeparatePrevalidation() async {
+    let fixture = ExecutorFixture.reviewItem
+
+    _ = await CleanupExecutor(fileSystem: fixture.fileSystem).execute(fixture.plan)
+
+    #expect(await fixture.fileSystem.validationCount == 0)
+    #expect(await fixture.fileSystem.mutationCount == 1)
+}
+
 @Test func executorContinuesAfterProtectedPathFailure() async {
     let fixture = ExecutorFixture.protectedAndValid
     let report = await CleanupExecutor(fileSystem: fixture.fileSystem).execute(fixture.plan)

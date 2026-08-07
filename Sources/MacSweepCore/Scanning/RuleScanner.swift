@@ -21,56 +21,39 @@ public struct RuleScanner: ResourceScanner {
 
                 let url = rule.root.appending(path: relativePath)
                 do {
-                    guard let inspected = try await context.fileSystem.inspect(url) else {
+                    let inspected = if rule.minimumAge == nil {
+                        try await context.fileSystem.inspect(url)
+                    } else {
+                        try await context.fileSystem.inspectShallow(url)
+                    }
+                    guard let inspected,
+                          inspected.fingerprint.fileType != "symbolicLink" else {
                         continue
                     }
 
-                    if let minimumAge = rule.minimumAge,
-                       inspected.modificationDate.map({ context.now.timeIntervalSince($0) < minimumAge }) == true {
-                        continue
-                    }
-
-                    if inspected.fingerprint.fileType == "directory",
-                       rule.minimumAge != nil {
-                        var emittedChildCandidate = false
-                        do {
-                            let children = try await context.fileSystem.children(of: url)
-                            for child in children {
-                                if Task.isCancelled {
-                                    break scanRules
-                                }
-
-                                do {
-                                    guard let childEntry = try await context.fileSystem.inspect(child) else {
-                                        continue
-                                    }
-                                    if let minimumAge = rule.minimumAge,
-                                       childEntry.modificationDate.map({ context.now.timeIntervalSince($0) < minimumAge }) == true {
-                                        continue
-                                    }
-                                    appendCandidate(
-                                        url: child,
-                                        entry: childEntry,
-                                        rule: rule,
-                                        displayName: child.deletingPathExtension().lastPathComponent,
-                                        candidates: &candidates
-                                    )
-                                    emittedChildCandidate = true
-                                } catch {
-                                    failures.append("\(child.path): \(error)")
-                                }
-                            }
-                            if emittedChildCandidate == false {
-                                appendCandidate(
-                                    url: url,
-                                    entry: inspected,
-                                    rule: rule,
-                                    displayName: rule.displayName,
-                                    candidates: &candidates
-                                )
-                            }
-                        } catch {
-                            failures.append("\(url.path): \(error)")
+                    if let minimumAge = rule.minimumAge {
+                        if inspected.fingerprint.fileType == "directory" {
+                            let aged = await agedLeafCandidates(
+                                in: url,
+                                rootEntry: inspected,
+                                rule: rule,
+                                minimumAge: minimumAge,
+                                context: context
+                            )
+                            candidates.append(contentsOf: aged.candidates)
+                            failures.append(contentsOf: aged.failures)
+                        } else if isOldEnough(
+                            inspected.modificationDate,
+                            minimumAge: minimumAge,
+                            now: context.now
+                        ) {
+                            appendCandidate(
+                                url: url,
+                                entry: inspected,
+                                rule: rule,
+                                displayName: rule.displayName,
+                                candidates: &candidates
+                            )
                         }
                         continue
                     }
@@ -92,6 +75,88 @@ public struct RuleScanner: ResourceScanner {
             ? nil
             : ScannerFailure(scannerID: id, message: failures.joined(separator: "\n"))
         return ScannerResult(scannerID: id, candidates: candidates, failure: failure)
+    }
+
+    private func agedLeafCandidates(
+        in root: URL,
+        rootEntry: ScanEntry,
+        rule: CleanupRule,
+        minimumAge: TimeInterval,
+        context: ScanContext
+    ) async -> (candidates: [CleanupCandidate], failures: [String]) {
+        var candidates: [CleanupCandidate] = []
+        var failures: [String] = []
+        var pendingDirectories = [(url: root, entry: rootEntry, isRoot: true)]
+        var directoryIndex = 0
+
+        while directoryIndex < pendingDirectories.count && Task.isCancelled == false {
+            let directory = pendingDirectories[directoryIndex]
+            directoryIndex += 1
+
+            do {
+                let children = try await context.fileSystem.children(of: directory.url)
+                if children.isEmpty {
+                    if isOldEnough(
+                        directory.entry.modificationDate,
+                        minimumAge: minimumAge,
+                        now: context.now
+                    ) {
+                        appendCandidate(
+                            url: directory.url,
+                            entry: directory.entry,
+                            rule: rule,
+                            displayName: directory.isRoot
+                                ? rule.displayName
+                                : directory.url.deletingPathExtension().lastPathComponent,
+                            candidates: &candidates
+                        )
+                    }
+                    continue
+                }
+
+                for child in children {
+                    guard Task.isCancelled == false else { break }
+
+                    do {
+                        guard let childEntry = try await context.fileSystem.inspectShallow(child),
+                              childEntry.fingerprint.fileType != "symbolicLink" else {
+                            continue
+                        }
+
+                        if childEntry.fingerprint.fileType == "directory" {
+                            pendingDirectories.append((child, childEntry, false))
+                        } else if isOldEnough(
+                            childEntry.modificationDate,
+                            minimumAge: minimumAge,
+                            now: context.now
+                        ) {
+                            appendCandidate(
+                                url: child,
+                                entry: childEntry,
+                                rule: rule,
+                                displayName: child.deletingPathExtension().lastPathComponent,
+                                candidates: &candidates
+                            )
+                        }
+                    } catch {
+                        failures.append("\(child.path): \(error)")
+                    }
+                }
+            } catch {
+                failures.append("\(directory.url.path): \(error)")
+            }
+        }
+
+        return (candidates, failures)
+    }
+
+    private func isOldEnough(
+        _ modificationDate: Date?,
+        minimumAge: TimeInterval,
+        now: Date
+    ) -> Bool {
+        guard let modificationDate else { return false }
+        return now.timeIntervalSince(modificationDate) >= minimumAge
     }
 
     private func appendCandidate(

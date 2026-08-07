@@ -23,6 +23,7 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
     public func scan(context: ScanContext) async -> ScannerResult {
         let applications = await workspace.installedApplications(in: applicationRoots)
         let installedBundleIDs = Set(applications.map(\.bundleIdentifier))
+        let applicationIndex = ApplicationIndex(applications: applications)
 
         var ownedResourcesByBundleID: [String: [OwnedResource]] = [:]
         var orphanEvidence: [OrphanEvidence] = []
@@ -41,24 +42,17 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                     }
 
                     do {
-                        let metadata = try await fileSystem.metadata(at: child)
-                        guard metadata.type != .symbolicLink else { continue }
-
-                        var size = (logical: metadata.logicalBytes, allocated: metadata.allocatedBytes)
-                        if metadata.type == .directory {
-                            do {
-                                size = try await fileSystem.recursiveSize(of: child)
-                            } catch {
-                                failures.append(failureMessage(url: child, error: error))
-                            }
+                        guard let entry = try await fileSystem.inspect(child),
+                              entry.fingerprint.fileType != FileEntryType.symbolicLink.rawValue else {
+                            continue
                         }
 
                         switch classify(
                             child: child,
                             root: root,
-                            metadata: metadata,
-                            applications: applications,
-                            size: size
+                            fingerprint: entry.fingerprint,
+                            applicationIndex: applicationIndex,
+                            allocatedBytes: entry.allocatedBytes
                         ) {
                         case .owned(let bundleID, let resource):
                             ownedResourcesByBundleID[bundleID, default: []].append(resource)
@@ -103,35 +97,33 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
     private func classify(
         child: URL,
         root: URL,
-        metadata: FileMetadata,
-        applications: [InstalledApplication],
-        size: (logical: Int64, allocated: Int64)
+        fingerprint: FileFingerprint,
+        applicationIndex: ApplicationIndex,
+        allocatedBytes: Int64
     ) -> Classification {
         let basename = child.deletingPathExtension().lastPathComponent
-        let exactBundleOwners = applications.filter { $0.bundleIdentifier.caseInsensitiveCompare(basename) == .orderedSame }
-        if let owner = exactBundleOwners.first {
+        if let owner = applicationIndex.bundleOwner(for: basename) {
             return .owned(
                 bundleID: owner.bundleIdentifier,
                 resource: OwnedResource(
                     url: child,
                     evidence: .exactBundleIdentifier,
                     allowedRoot: root,
-                    fingerprint: metadata.fingerprint,
-                    bytes: size.allocated
+                    fingerprint: fingerprint,
+                    bytes: allocatedBytes
                 )
             )
         }
 
-        let exactDisplayOwners = applications.filter { normalized($0.displayName) == normalized(basename) }
-        if let owner = exactDisplayOwners.first, exactDisplayOwners.count == 1 {
+        if let owner = applicationIndex.uniqueDisplayOwner(for: basename) {
             return .owned(
                 bundleID: owner.bundleIdentifier,
                 resource: OwnedResource(
                     url: child,
                     evidence: .exactDisplayName,
                     allowedRoot: root,
-                    fingerprint: metadata.fingerprint,
-                    bytes: size.allocated
+                    fingerprint: fingerprint,
+                    bytes: allocatedBytes
                 )
             )
         }
@@ -143,8 +135,8 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                     bundleIdentifier: nil,
                     kind: .sharedOwnership,
                     allowedRoot: root,
-                    fingerprint: metadata.fingerprint,
-                    bytes: size.allocated
+                    fingerprint: fingerprint,
+                    bytes: allocatedBytes
                 )
             )
         }
@@ -156,8 +148,8 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                     bundleIdentifier: basename,
                     kind: .exactBundleIdentifier,
                     allowedRoot: root,
-                    fingerprint: metadata.fingerprint,
-                    bytes: size.allocated
+                    fingerprint: fingerprint,
+                    bytes: allocatedBytes
                 )
             )
         }
@@ -168,14 +160,10 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
                 bundleIdentifier: nil,
                 kind: .nameSimilarity,
                 allowedRoot: root,
-                fingerprint: metadata.fingerprint,
-                bytes: size.allocated
+                fingerprint: fingerprint,
+                bytes: allocatedBytes
             )
         )
-    }
-
-    private func normalized(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     private func isLikelyBundleIdentifier(_ value: String) -> Bool {
@@ -191,5 +179,33 @@ public struct LiveApplicationResourceScanner: ResourceScanner {
 
     private func failureMessage(url: URL, error: Error) -> String {
         "\(url.path): \(error)"
+    }
+
+    private struct ApplicationIndex {
+        private let bundleOwners: [String: InstalledApplication]
+        private let displayOwners: [String: [InstalledApplication]]
+
+        init(applications: [InstalledApplication]) {
+            let bundleGroups = Dictionary(grouping: applications) {
+                Self.normalized($0.bundleIdentifier)
+            }
+            bundleOwners = bundleGroups.compactMapValues { $0.first }
+            displayOwners = Dictionary(grouping: applications) {
+                Self.normalized($0.displayName)
+            }
+        }
+
+        func bundleOwner(for value: String) -> InstalledApplication? {
+            bundleOwners[Self.normalized(value)]
+        }
+
+        func uniqueDisplayOwner(for value: String) -> InstalledApplication? {
+            let owners = displayOwners[Self.normalized(value), default: []]
+            return owners.count == 1 ? owners[0] : nil
+        }
+
+        private static func normalized(_ value: String) -> String {
+            value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
     }
 }
