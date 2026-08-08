@@ -55,20 +55,20 @@ public struct MenuBarPopoverView: View {
             Divider()
 
             Button(action: openWindow) {
-                Label("Open Details", systemImage: "sidebar.left")
+                popoverActionLabel("Open Details", systemImage: "sidebar.left")
             }
             .buttonStyle(.plain)
-            .padding(12)
+            .padding(.vertical, LayoutMetrics.popoverActionVerticalPadding)
 
             Divider()
 
             Button {
                 NSApplication.shared.terminate(nil)
             } label: {
-                Label("Quit", systemImage: "xmark")
+                popoverActionLabel("Quit MacSweep", systemImage: "xmark")
             }
             .buttonStyle(.plain)
-            .padding([.horizontal, .bottom], 12)
+            .padding(.vertical, LayoutMetrics.popoverActionVerticalPadding)
         }
         .frame(width: 320)
         .task {
@@ -76,6 +76,13 @@ public struct MenuBarPopoverView: View {
                 store.startScan()
             }
         }
+    }
+
+    private func popoverActionLabel(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.body)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
     }
 }
 
